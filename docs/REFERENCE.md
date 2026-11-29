@@ -527,8 +527,11 @@ the Google Sheets service-account address. `GMAIL_APP_PASSWORD` must belong to
 the same Gmail account.
 
 When the last `fetch-jobs` run could not read a board, the email ends with a
-list of those boards and their errors. A board that fails run after run usually
-has a wrong slug in `companies.yaml`. The list only rides along on an email that
+list of those boards and their errors, with a line on what each kind of error
+usually means. A 404 that repeats run after run means the board moved or its
+slug in `companies.yaml` is wrong; a 429 means the site asked to slow down, and
+Workday turns away many cloud servers, GitHub's included; other errors, such as
+timeouts, usually clear on the next run. The list only rides along on an email that
 is already going out, so a broken board never sends mail on its own. The script
 reads failures from `sponsorscan.db`, or from `SPONSORSCAN_DB` when that is set.
 

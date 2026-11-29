@@ -41,6 +41,26 @@ def test_failed_boards_appear_in_both_bodies():
         assert "404 Client Error" in body
 
 
+RATE_LIMITED = [("workday/intel/wd1/External",
+                 "429 Client Error: Too Many Requests for url: https://intel.wd1.myworkdayjobs.com")]
+
+
+def _bodies(failures):
+    return (email.build_plain_text([ROW], "Me", "48", failures),
+            email.build_html([ROW], "Me", "48", failures))
+
+
+def test_a_missing_board_points_at_its_slug():
+    for body in _bodies(FAILURES):
+        assert "slug" in body
+
+
+def test_a_rate_limited_board_is_not_blamed_on_its_slug():
+    for body in _bodies(RATE_LIMITED):
+        assert "slug" not in body
+        assert "slow down" in body
+
+
 def test_no_failure_section_when_every_board_answered():
     assert "failed" not in email.build_plain_text([ROW], "Me", "48").lower()
     assert "failed" not in email.build_html([ROW], "Me", "48").lower()
