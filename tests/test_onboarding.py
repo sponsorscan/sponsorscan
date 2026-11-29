@@ -20,7 +20,7 @@ from onboarding import (
     collect_answers,
     find_lca_links,
     format_prompt,
-    latest_lca_link,
+    latest_lca_links,
     run_setup,
     save_profile,
     setup_guide,
@@ -828,25 +828,50 @@ def test_relative_hrefs_become_absolute_urls():
     assert all(link["url"].startswith("https://www.dol.gov/") for link in links)
 
 
-def test_picks_the_newest_fiscal_year_and_quarter():
-    assert latest_lca_link(DOL_PAGE, BASE).endswith("LCA_Disclosure_Data_FY2026_Q2.xlsx")
+def _names(urls):
+    return [url.rsplit("/", 1)[1] for url in urls]
 
 
-def test_a_later_fiscal_year_beats_a_higher_quarter():
+def test_takes_the_four_newest_quarters_oldest_first():
+    # DOL publishes one quarter per file, so a year of filings is four files,
+    # and they cross a fiscal year whenever the newest is not a Q4.
     page = """
-      <a href="/x/LCA_Disclosure_Data_FY2025_Q4.xlsx">old year, late quarter</a>
-      <a href="/x/LCA_Disclosure_Data_FY2026_Q1.xlsx">new year, early quarter</a>
+      <a href="/x/LCA_Disclosure_Data_FY2025_Q2.xlsx">too old</a>
+      <a href="/x/LCA_Disclosure_Data_FY2026_Q2.xlsx">FY2026 Q2</a>
+      <a href="/x/LCA_Disclosure_Data_FY2025_Q4.xlsx">FY2025 Q4</a>
+      <a href="https://www.dol.gov/media/LCA_Disclosure_Data_FY2026_Q1.xlsx">FY2026 Q1</a>
+      <a href="/x/LCA_Disclosure_Data_FY2025_Q3.xlsx">too old</a>
+      <a href="/x/LCA_Disclosure_Data_FY2026_Q3.xlsx">FY2026 Q3</a>
     """
-    assert latest_lca_link(page, BASE).endswith("FY2026_Q1.xlsx")
+    assert _names(latest_lca_links(page, BASE)) == [
+        "LCA_Disclosure_Data_FY2025_Q4.xlsx", "LCA_Disclosure_Data_FY2026_Q1.xlsx",
+        "LCA_Disclosure_Data_FY2026_Q2.xlsx", "LCA_Disclosure_Data_FY2026_Q3.xlsx"]
 
 
-def test_no_matching_link_returns_none_rather_than_raising():
-    assert latest_lca_link("<html><body>nothing here</body></html>", BASE) is None
+def test_fewer_than_four_quarters_are_all_taken():
+    assert _names(latest_lca_links(DOL_PAGE, BASE)) == [
+        "LCA_Disclosure_Data_FY2025_Q4.xlsx", "LCA_Disclosure_Data_FY2026_Q1.xlsx",
+        "LCA_Disclosure_Data_FY2026_Q2.xlsx"]
+
+
+def test_a_quarter_linked_twice_is_taken_once():
+    # Otherwise the same file downloads twice and the oldest quarter drops out.
+    page = """
+      <a href="/x/LCA_Disclosure_Data_FY2026_Q3.xlsx">FY2026 Q3</a>
+      <a href="https://www.dol.gov/media/LCA_Disclosure_Data_FY2026_Q3.xlsx">again</a>
+      <a href="/x/LCA_Disclosure_Data_FY2026_Q2.xlsx">FY2026 Q2</a>
+    """
+    assert _names(latest_lca_links(page, BASE)) == [
+        "LCA_Disclosure_Data_FY2026_Q2.xlsx", "LCA_Disclosure_Data_FY2026_Q3.xlsx"]
+
+
+def test_no_matching_link_returns_nothing_rather_than_raising():
+    assert latest_lca_links("<html><body>nothing here</body></html>", BASE) == []
 
 
 def test_case_and_separator_variations_still_match():
     page = '<a href="/x/lca_disclosure_data_fy2026_q3.xlsx">lowercase</a>'
-    assert latest_lca_link(page, BASE).endswith("fy2026_q3.xlsx")
+    assert _names(latest_lca_links(page, BASE)) == ["lca_disclosure_data_fy2026_q3.xlsx"]
 
 
 def run_cli(*argv):
@@ -884,8 +909,8 @@ def test_absolute_hrefs_are_preserved():
     # The live DOL page mixes relative paths with fully-qualified URLs, and the
     # newest file is currently one of the absolute ones.
     page = '<a href="https://www.dol.gov//media/LCA_Disclosure_Data_FY2026_Q3.xlsx">FY2026 Q3</a>'
-    assert latest_lca_link(page, BASE) == (
-        "https://www.dol.gov//media/LCA_Disclosure_Data_FY2026_Q3.xlsx")
+    assert latest_lca_links(page, BASE) == [
+        "https://www.dol.gov//media/LCA_Disclosure_Data_FY2026_Q3.xlsx"]
 
 
 def test_absolute_and_relative_links_are_ranked_together():
@@ -893,7 +918,9 @@ def test_absolute_and_relative_links_are_ranked_together():
       <a href="https://www.dol.gov//media/LCA_Disclosure_Data_FY2026_Q3.xlsx">newest, absolute</a>
       <a href="/sites/dolgov/files/ETA/oflc/pdfs/LCA_Disclosure_Data_FY2025_Q4.xlsx">older, relative</a>
     """
-    assert latest_lca_link(page, BASE).endswith("FY2026_Q3.xlsx")
+    assert latest_lca_links(page, BASE) == [
+        "https://www.dol.gov/sites/dolgov/files/ETA/oflc/pdfs/LCA_Disclosure_Data_FY2025_Q4.xlsx",
+        "https://www.dol.gov//media/LCA_Disclosure_Data_FY2026_Q3.xlsx"]
 
 
 def test_download_filename_survives_a_doubled_slash():

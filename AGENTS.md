@@ -124,9 +124,12 @@ installer's downloads; then run `load-lca --prebuilt --replace`, `fetch-jobs --r
 `report`. Citizens and permanent residents skip `load-lca`. `--prebuilt` loads
 the employer table published as this repository's `lca-latest` release in
 seconds. Only if that fails, or the user wants data straight from the DOL, use
-`load-lca --latest --replace`: a 100-400 MB download and minutes of loading, so
-say so before starting. If the DOL site blocks it, `load-lca` prints the manual
-route.
+`load-lca --latest --replace`: the four newest quarterly files, 60-120 MB each,
+and minutes of loading, so say so before starting. DOL refuses most scripted
+requests, so expect it to fail with the database untouched. `load-lca` then
+prints either the four links to open in a browser and the one command that loads
+them from Downloads, or, when even the page is refused, the manual route in
+`docs/REFERENCE.md#1-get-the-lca-data`.
 
 ### Stage 2: profile
 
