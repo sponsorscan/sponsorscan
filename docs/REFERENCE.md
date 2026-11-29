@@ -16,22 +16,28 @@ Setup guides for specific situations:
 ## 1. Get the LCA data
 
 Go to <https://www.dol.gov/agencies/eta/foreign-labor/performance> and download
-the most recent **LCA Programs (H-1B, H-1B1, E-3)** disclosure file. It is an
-`.xlsx` file and is typically 100-400 MB.
+the most recent **LCA Programs (H-1B, H-1B1, E-3)** disclosure files. Each is an
+`.xlsx` file of 60-120 MB holding one quarter of filings, so a year of history
+takes the four newest.
 
 The page is long: press `Ctrl+F` (`Cmd+F` on macOS) and search for
-**LCA Programs**. Under that heading, the newest file has the highest fiscal
-year, then the highest quarter, in its name, like
-`LCA_Disclosure_Data_FY2026_Q4.xlsx`. Skip the record-layout PDF next to it. The
-browser saves it to your Downloads folder.
+**LCA Programs**. Under that heading, the files are named by fiscal year and
+quarter, like `LCA_Disclosure_Data_FY2026_Q4.xlsx`. Take the four with the
+highest fiscal year and quarter, and skip the record-layout PDFs next to them.
+The browser saves them to your Downloads folder. DOL refuses downloads that do
+not come from a browser, so a script or `curl` gets an error page.
 
-The exact filename changes each quarter. Replace the example filename below with
-the file you downloaded.
+The exact filenames change each quarter. Replace the example filenames below
+with the files you downloaded. The first is loaded with `--replace`, which
+clears any LCA data loaded before; the others add their quarters to it.
 
 ### Windows PowerShell
 
 ```powershell
-python sponsorscan.py load-lca "$HOME\Downloads\LCA_Disclosure_Data_FY2026_Q2.xlsx" --replace
+python sponsorscan.py load-lca "$HOME\Downloads\LCA_Disclosure_Data_FY2026_Q1.xlsx" --replace
+python sponsorscan.py load-lca "$HOME\Downloads\LCA_Disclosure_Data_FY2026_Q2.xlsx"
+python sponsorscan.py load-lca "$HOME\Downloads\LCA_Disclosure_Data_FY2026_Q3.xlsx"
+python sponsorscan.py load-lca "$HOME\Downloads\LCA_Disclosure_Data_FY2026_Q4.xlsx"
 ```
 
 If the filename contains spaces, keep the path inside quotation marks.
@@ -39,36 +45,43 @@ If the filename contains spaces, keep the path inside quotation marks.
 ### macOS and Linux
 
 ```bash
-python sponsorscan.py load-lca ~/Downloads/LCA_Disclosure_Data_FY2026_Q2.xlsx --replace
+python sponsorscan.py load-lca ~/Downloads/LCA_Disclosure_Data_FY2026_Q1.xlsx --replace
+python sponsorscan.py load-lca ~/Downloads/LCA_Disclosure_Data_FY2026_Q2.xlsx
+python sponsorscan.py load-lca ~/Downloads/LCA_Disclosure_Data_FY2026_Q3.xlsx
+python sponsorscan.py load-lca ~/Downloads/LCA_Disclosure_Data_FY2026_Q4.xlsx
 ```
 
-This takes a few minutes. It builds a local SQLite database of employers with
-certified, denied, and withdrawn counts, the roles they filed for, and the
-states in which they filed.
+Each file takes a minute or so. Together they build a local SQLite database of
+employers with certified, denied, and withdrawn counts, the roles they filed
+for, and the states in which they filed. The row count `load-lca` prints
+includes blank rows that DOL leaves at the end of some files, so it can be
+several times the number of filings.
 
-Re-run this step when the DOL publishes a new quarterly disclosure file.
+When DOL publishes a new quarter, load just that file, without `--replace`, to
+add it.
 
 ### Combining several years
 
-More history means more files. Load the first with `--replace` and the rest
-without it:
+More history means more files. After the four above, load older ones the same
+way, without `--replace`. For FY2025 as well:
 
 ```powershell
-python sponsorscan.py load-lca "$HOME\Downloads\LCA_Disclosure_Data_FY2025_Q4.xlsx" --replace
-python sponsorscan.py load-lca "$HOME\Downloads\LCA_Disclosure_Data_FY2026_Q3.xlsx"
+python sponsorscan.py load-lca "$HOME\Downloads\LCA_Disclosure_Data_FY2025_Q1.xlsx"
+python sponsorscan.py load-lca "$HOME\Downloads\LCA_Disclosure_Data_FY2025_Q2.xlsx"
+python sponsorscan.py load-lca "$HOME\Downloads\LCA_Disclosure_Data_FY2025_Q3.xlsx"
+python sponsorscan.py load-lca "$HOME\Downloads\LCA_Disclosure_Data_FY2025_Q4.xlsx"
 ```
 
-DOL does not publish every quarter the same way. FY2025's quarterly files hold
-one quarter each (the Q4 file covers July to September 2025), while the FY2026
-Q3 file holds the whole year so far, October 2025 to June 2026. So each filing
-is stored under the fiscal quarter of its own decision date, and a file replaces
-exactly the quarters it contains. Files that overlap never count a filing twice,
-and loading the same file again changes nothing. The quarters come from the
-decision dates, so a renamed file still lands in the right place.
+DOL has not always published quarters the same way. The files hold one quarter
+each now, but the FY2026 Q3 file once held the whole year so far, October 2025
+to June 2026, before DOL replaced it with a file for that quarter alone. So each
+filing is stored under the fiscal quarter of its own decision date, and a file
+replaces exactly the quarters it contains. Files that overlap never count a
+filing twice, and loading the same file again changes nothing. The quarters come
+from the decision dates, so a renamed file still lands in the right place.
 
-After the two commands above, the database covers FY2025 Q4 and FY2026 Q1-Q3,
-which `load-lca` prints when it finishes. For all of FY2025, load its Q1, Q2
-and Q3 files too.
+After each file, `load-lca` prints the quarters the database now covers, such as
+FY2025 Q1-Q4, FY2026 Q1-Q4 after the eight files above.
 
 ### The prebuilt table
 
@@ -87,30 +100,41 @@ prebuilt table combines with DOL files like any other: load it, then load a newe
 DOL file without `--replace` to add the quarters it has. `--prebuilt <path or URL
 to an lca.json>` reads a table published somewhere else.
 
-To refresh the published table when DOL releases a quarter, load the DOL files
-it should cover, export, and upload both files over the old ones:
+To refresh the published table when DOL releases a quarter, load the files it
+should cover into an empty database: the four newest quarters of LCA filings,
+and the green card files of the current and previous fiscal year. Then export,
+upload both files over the old ones, and update the release's title and notes to
+name the new quarters and files:
 
 ```powershell
-python sponsorscan.py load-lca "$HOME\Downloads\LCA_Disclosure_Data_FY2025_Q4.xlsx" --replace
+$env:SPONSORSCAN_DB = "refresh.db"
+python sponsorscan.py load-lca "$HOME\Downloads\LCA_Disclosure_Data_FY2026_Q1.xlsx" --replace
+python sponsorscan.py load-lca "$HOME\Downloads\LCA_Disclosure_Data_FY2026_Q2.xlsx"
 python sponsorscan.py load-lca "$HOME\Downloads\LCA_Disclosure_Data_FY2026_Q3.xlsx"
+python sponsorscan.py load-lca "$HOME\Downloads\LCA_Disclosure_Data_FY2026_Q4.xlsx"
 python sponsorscan.py load-lca "$HOME\Downloads\PERM_Disclosure_Data_FY2025_Q4.xlsx"
-python sponsorscan.py load-lca "$HOME\Downloads\PERM_Disclosure_Data_FY2026_Q3.xlsx"
+python sponsorscan.py load-lca "$HOME\Downloads\PERM_Disclosure_Data_FY2026_Q4.xlsx"
 python sponsorscan.py export-lca lca.ndjson.gz
 gh release upload lca-latest lca.ndjson.gz lca.json --clobber
 ```
 
-`export-lca` always writes the same bytes for the same data, so the checksum
-changes only when the data does.
+`SPONSORSCAN_DB` keeps the build apart from your own `sponsorscan.db`. Read the
+quarters `load-lca` prints after each file before uploading: a file that holds
+fewer quarters than expected shows up there, and DOL has changed what its files
+hold before. `export-lca` always writes the same bytes for the same
+data, so the checksum changes only when the data does.
 
 ### Green card (PERM) filings
 
 An H-1B lasts up to six years. An employer that also files PERM applications,
 the first step of an employment-based green card, has kept people past that.
 DOL publishes these filings on the same page, under **PERM Program**, as
-`PERM_Disclosure_Data_FY2026_Q3.xlsx` and so on. Load one like an LCA file:
+`PERM_Disclosure_Data_FY2026_Q4.xlsx` and so on. Unlike the LCA files, each
+holds its whole fiscal year so far, so the newest file of a year is the only
+one needed for it. Load one like an LCA file:
 
 ```powershell
-python sponsorscan.py load-lca "$HOME\Downloads\PERM_Disclosure_Data_FY2026_Q3.xlsx"
+python sponsorscan.py load-lca "$HOME\Downloads\PERM_Disclosure_Data_FY2026_Q4.xlsx"
 ```
 
 `load-lca` recognises a PERM file by its columns and stores it per quarter
