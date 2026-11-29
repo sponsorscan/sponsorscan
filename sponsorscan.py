@@ -1901,17 +1901,74 @@ def cmd_doctor(args):
     """
     import datetime
 
+    import alert_settings
     import onboarding
 
     results = onboarding.run_checks(
         db_path=args.db or DB_PATH,
         companies_path=args.companies,
         profile_path=args.profile,
-        env=os.environ,
+        # What `run` will use: the terminal's variables, then the saved settings.
+        env=alert_settings.environment(),
         today=datetime.date.today())
 
     print(onboarding.format_results(results))
     raise SystemExit(onboarding.exit_code(results))
+
+
+def cmd_run(args):
+    """Refresh the data, build the report and send the alerts (daily_run.py)."""
+    import alert_settings
+    import daily_run
+
+    profile = daily_run.pick_profile(args.profile)
+    print(f"Profile: {profile.resolve()}")
+    results = daily_run.run(profile, db_path=DB_PATH, code_dir=CODE_DIR,
+                            pointer_url=PREBUILT_LCA_URL, headers=UA,
+                            env=alert_settings.environment())
+    print(daily_run.summary(results))
+    if daily_run.failed(results):
+        raise SystemExit(1)
+
+
+def cmd_secrets(args):
+    """Save the alert settings once, for `run`, then check each complete alert."""
+    import subprocess
+
+    import alert_settings
+
+    path = alert_settings.default_path()
+    if args.clear:
+        if path.exists():
+            path.unlink()
+            print(f"Deleted {path.resolve()}.")
+        else:
+            print("No alert settings are saved.")
+        return
+    print("Alert settings for `run`. Press Enter to keep a value or to skip an alert.\n"
+          "The App Password and the bot token do not show as you type.\n")
+    try:
+        values = alert_settings.ask_values(alert_settings.load(path))
+    except (KeyboardInterrupt, EOFError):
+        raise SystemExit("\nNothing was saved.") from None
+    alert_settings.save(values, path)
+    print(f"\nSaved to {path.resolve()}, readable by you only.")
+
+    env = alert_settings.environment(path=path)
+    bad = []
+    for name, (state, missing) in alert_settings.alerts(env).items():
+        script = alert_settings.ALERTS[name][0]
+        if state == "on":
+            print(f"\nChecking {name} ({script} --check):", flush=True)
+            if subprocess.run([sys.executable, str(CODE_DIR / "scripts" / script), "--check"],
+                              env=env).returncode:
+                bad.append(name)
+        elif state == "partial":
+            print(f"\n{name}: still missing {', '.join(missing)}, so `run` skips it.")
+    if bad:
+        raise SystemExit(f"\nThe {' and '.join(bad)} check failed. Fix what it says, then run "
+                         "`python sponsorscan.py secrets` again; Enter keeps the rest.")
+    print("\nNext: `python sponsorscan.py run` fetches, reports and sends the alerts.")
 
 
 # ------------------------------------------------------------------------ main
@@ -2001,6 +2058,18 @@ def main():
     doc.add_argument("--db", default=None,
                      help="Database to inspect; defaults to SPONSORSCAN_DB or ./sponsorscan.db")
     doc.set_defaults(func=cmd_doctor)
+
+    rn = sub.add_parser("run", help="Refresh the data, build the report and send the "
+                                    "alerts, in one command")
+    rn.add_argument("--profile", default=None,
+                    help="Profile to run; defaults to the dashboard's, or the only one "
+                         "in profiles/")
+    rn.set_defaults(func=cmd_run)
+
+    sec = sub.add_parser("secrets", help="Save the alert settings (Gmail, Telegram, "
+                                         "Google Sheets) once, for run")
+    sec.add_argument("--clear", action="store_true", help="Delete the saved settings")
+    sec.set_defaults(func=cmd_secrets)
 
     dashboard = sub.add_parser("dashboard", help="Open your local job and application dashboard")
     dashboard.add_argument("--profile", default=None,

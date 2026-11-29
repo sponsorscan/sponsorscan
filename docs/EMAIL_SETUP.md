@@ -190,6 +190,19 @@ export NEW_JOBS_CSV="new_jobs_48h.csv"
 python scripts/send_job_email.py
 ```
 
+To keep the settings instead of setting them in every session, save them once:
+
+```powershell
+python sponsorscan.py secrets
+```
+
+It asks for the three values (the App Password does not show as you type),
+saves them where only your account can read them, and runs the `--check`. After
+that, `python sponsorscan.py run` fetches the jobs, writes the report and sends
+the email, with the file names taken from your profile. On the installed copy,
+drop the `python` and `.py`: `sponsorscan secrets`, `sponsorscan run`. See
+[Running everything with one command](REFERENCE.md#running-everything-with-one-command).
+
 Do not paste real credentials into screenshots, issue reports, or commit
 messages.
 

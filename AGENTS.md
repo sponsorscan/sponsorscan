@@ -16,7 +16,9 @@ and a GitHub Actions schedule.
 
 | File | Role |
 |---|---|
-| `sponsorscan.py` | CLI: `load-lca`, `fetch-jobs`, `report`, `discover`, `setup`, `doctor` |
+| `sponsorscan.py` | CLI: `load-lca`, `fetch-jobs`, `report`, `discover`, `setup`, `doctor`, `run`, `secrets` |
+| `daily_run.py` | `run`: employer table, fetch, report, then each alert that is set up, in one command |
+| `alert_settings.py` | `secrets.env`, the owner-only file of alert settings that `secrets` writes and `run` reads |
 | `sponsor_daily_report.py` | Personalized report from a profile; writes the all-matches and new-jobs CSVs |
 | `onboarding.py` | The `setup` wizard and `doctor` checks |
 | `profile_loader.py` | Loads and validates profile JSON, and flags settings that contradict the work authorization |
@@ -52,7 +54,8 @@ Tests: `pip install -r requirements-dev.txt` then `python -m pytest tests -q`.
    in its history. Use the patterns in "Handling secrets" below. If a user
    pastes one anyway, tell them to revoke it and create a new one, then carry on.
 5. **Never print a secret.** Do not `cat`, `type`, `Get-Content` or `Read` the
-   service-account key file, and never echo `GMAIL_APP_PASSWORD`. If you need
+   service-account key file or `secrets.env`, and never echo
+   `GMAIL_APP_PASSWORD` or `TELEGRAM_BOT_TOKEN`. If you need
    the service account's email address, run `update_google_sheet.py --check`,
    which prints it, or extract only that field:
    `python -c "import json;print(json.load(open('service-account.json'))['client_email'])"`.
@@ -69,6 +72,14 @@ Tests: `pip install -r requirements-dev.txt` then `python -m pytest tests -q`.
 
 Environment variables set in the user's own terminal are not visible to the
 commands you run, and yours are not visible to theirs. Choose one of these:
+
+- **Saving them for `run` (the usual route for local alerts).** Have the user
+  run `sponsorscan secrets` (`python sponsorscan.py secrets` in a clone) in
+  **their own** terminal. It prompts for each setting without echoing the App
+  Password or bot token, saves them to the owner-only `secrets.env`, and runs
+  each alert's `--check`; ask them to paste back that output, which never holds
+  a secret. After that you can run `sponsorscan run` and `doctor` yourself, since
+  both read the file, without the values entering the chat.
 
 - **Service-account key (Google Sheets).** Ask the user to move the downloaded
   key into the repository root as `service-account.json`. `.gitignore` already

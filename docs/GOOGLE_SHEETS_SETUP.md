@@ -296,6 +296,13 @@ export NEW_JOBS_CSV="new_jobs_48h.csv"
 python scripts/update_google_sheet.py
 ```
 
+To keep these settings, save them once with `python sponsorscan.py secrets`
+(`sponsorscan secrets` on the installed copy). Give it the key file's full path,
+not its contents, and the spreadsheet ID or URL; it then runs the `--check`.
+After that, `python sponsorscan.py run` updates the sheet after each report, with
+the file names taken from your profile. See
+[Running everything with one command](REFERENCE.md#running-everything-with-one-command).
+
 Do not print the service-account JSON in logs.
 
 ## 12. Test through GitHub Actions

@@ -114,6 +114,15 @@ def test_uninstall_keeps_only_the_users_files(home):
     assert (home / "app").exists() and (home / "bin").exists()
 
 
+def test_uninstall_does_not_keep_the_saved_passwords(home):
+    # secrets.env holds a Gmail App Password and a bot token; it goes with the
+    # install folder instead of outliving SponsorScan in the kept data.
+    (home / "sponsorscan.db").write_text("db")
+    (home / "secrets.env").write_text("GMAIL_APP_PASSWORD=x\n")
+    dest = updater.keep_data(home, home.parent / f"kept-{home.name}")
+    assert sorted(p.name for p in dest.iterdir()) == ["sponsorscan.db"]
+
+
 def test_update_command_says_when_already_current(home, monkeypatch, capsys):
     monkeypatch.setenv("SPONSORSCAN_HOME", str(home))
     monkeypatch.setattr(updater, "latest_commit", lambda: OLD)

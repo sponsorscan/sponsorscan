@@ -57,6 +57,9 @@ COMMIT = ".sponsorscan-commit"
 # What the installer and updater own. Everything else in the folder is the user's.
 INSTALL_PARTS = {"bin", "python", "cache", ".venv", "app", "app.next", "app.previous",
                  "app.undone", STATE}
+# The alert passwords `sponsorscan secrets` saves (alert_settings.py). The user's,
+# but not kept on uninstall: they go with the folder rather than outlive the app.
+SECRETS = "secrets.env"
 
 
 def load_state(home: Path) -> dict:
@@ -191,7 +194,8 @@ def keep_data(home: Path, dest: Path) -> Path:
     if dest.exists() and any(dest.iterdir()):
         dest = dest.with_name(f"{dest.name}-{time.strftime('%Y%m%d-%H%M%S')}")
     for item in sorted(home.iterdir()):
-        if item.name in INSTALL_PARTS or item.name.startswith(".install-"):
+        if (item.name in INSTALL_PARTS or item.name.startswith(".install-")
+                or item.name in (SECRETS, SECRETS + ".tmp")):
             continue
         dest.mkdir(parents=True, exist_ok=True)
         shutil.move(str(item), str(dest / item.name))

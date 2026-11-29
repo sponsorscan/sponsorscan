@@ -43,6 +43,9 @@ profiles/*.json
 .env
 .env.*
 !.env.example
+# Alert passwords saved by `sponsorscan secrets` (alert_settings.py)
+secrets.env
+secrets.env.tmp
 *.pem
 *.key
 service-account*.json

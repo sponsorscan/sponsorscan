@@ -97,8 +97,11 @@ sponsorscan report --out matches.csv        # ranked matches
 
 `sponsorscan setup` builds a profile in a few questions, for a report ranked
 against your own skills. See
-[personalized reporting](docs/REFERENCE.md#personalized-reporting). From a source
-checkout, write `python sponsorscan.py` in place of `sponsorscan`.
+[personalized reporting](docs/REFERENCE.md#personalized-reporting). With a
+profile, `sponsorscan run` does all of it in one command and sends your email,
+Telegram or Google Sheets alerts, once `sponsorscan secrets` has saved their
+settings; see [running everything with one command](docs/REFERENCE.md#running-everything-with-one-command).
+From a source checkout, write `python sponsorscan.py` in place of `sponsorscan`.
 
 ### Install from source
 

@@ -75,6 +75,13 @@ It reads `new_jobs_48h.csv` unless `NEW_JOBS_CSV` names your profile's file
 (see `output_files` in your profile JSON). With no new jobs it sends nothing and
 says so.
 
+To skip setting the variables each time, save the token and chat ID once with
+`python sponsorscan.py secrets` (`sponsorscan secrets` on the installed copy).
+The token does not show as you type, and only your account can read the saved
+file. After that, `python sponsorscan.py run` fetches the jobs, writes the
+report and sends the alert in one command. See
+[Running everything with one command](REFERENCE.md#running-everything-with-one-command).
+
 ## 5. Get alerts automatically
 
 Alerts arrive on their own once the GitHub Actions schedule runs SponsorScan

@@ -868,8 +868,11 @@ def setup_guide(profile, profile_path, windows=False, db_path=None) -> str:
     if chosen:
         out += [
             "",
-            "These settings last only for this terminal window. To run every day",
-            "on GitHub Actions, see docs/REFERENCE.md#github-actions-automation.",
+            "These settings last only for this terminal window. To keep them, save",
+            "them once with python sponsorscan.py secrets; after that,",
+            "python sponsorscan.py run fetches, reports and sends the alerts in one",
+            "command. To run every day on GitHub Actions instead, see",
+            "docs/REFERENCE.md#github-actions-automation.",
         ]
     else:
         out += [
