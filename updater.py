@@ -107,17 +107,13 @@ def unpack(archive: bytes, dest: Path) -> None:
     """Unpack a GitHub tarball into dest, dropping its one top-level folder."""
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         root = Path(tmp).resolve()
+        # The "data" filter refuses paths that leave the folder, links that point
+        # outside it, and device files. An installed copy runs Python 3.12, which
+        # has it, as does every Python this repository supports from 3.10.12.
+        if not hasattr(tarfile, "data_filter"):
+            raise ValueError("this Python cannot unpack archives safely; it needs 3.10.12 or newer")
         with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
-            if hasattr(tarfile, "data_filter"):
-                tar.extractall(root, filter="data")
-            else:
-                # Pythons without extraction filters: refuse anything that would
-                # land outside the folder or link elsewhere.
-                for member in tar.getmembers():
-                    target = (root / member.name).resolve()
-                    if member.issym() or member.islnk() or root not in (target, *target.parents):
-                        raise ValueError(f"the archive holds an unsafe path: {member.name}")
-                tar.extractall(root)
+            tar.extractall(root, filter="data")
         tops = list(root.iterdir())
         if len(tops) != 1 or not tops[0].is_dir():
             raise ValueError("the archive does not hold exactly one folder")

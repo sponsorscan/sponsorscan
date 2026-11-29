@@ -73,12 +73,16 @@ jobs:
           call "%SPONSORSCAN_HOME%\bin\sponsorscan.cmd" doctor > doctor.txt
           type doctor.txt
           findstr /r /c:"OK  *Company list" doctor.txt || exit /b 1
-          findstr /x "local" "%SPONSORSCAN_HOME%\app\.sponsorscan-commit" || exit /b 1
+          rem The commit file ends in LF only, which findstr /x does not match reliably.
+          set /p COMMIT=<"%SPONSORSCAN_HOME%\app\.sponsorscan-commit"
+          if not "%COMMIT%"=="local" exit /b 1
           call "%SPONSORSCAN_HOME%\bin\sponsorscan.cmd" update || exit /b 1
-          findstr /x "local" "%SPONSORSCAN_HOME%\app\.sponsorscan-commit" && exit /b 1
+          set /p COMMIT=<"%SPONSORSCAN_HOME%\app\.sponsorscan-commit"
+          if "%COMMIT%"=="local" exit /b 1
           call "%SPONSORSCAN_HOME%\bin\sponsorscan.cmd" --help || exit /b 1
           call "%SPONSORSCAN_HOME%\bin\sponsorscan.cmd" update --undo || exit /b 1
-          findstr /x "local" "%SPONSORSCAN_HOME%\app\.sponsorscan-commit" || exit /b 1
+          set /p COMMIT=<"%SPONSORSCAN_HOME%\app\.sponsorscan-commit"
+          if not "%COMMIT%"=="local" exit /b 1
           call "%SPONSORSCAN_HOME%\bin\sponsorscan.cmd" update > update.txt
           type update.txt
           findstr /c:"the version you undid" update.txt || exit /b 1
