@@ -27,7 +27,7 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # The runner context is not available in job-level env, and the path
       # needs the system's own separator, so a step sets it for the rest.
