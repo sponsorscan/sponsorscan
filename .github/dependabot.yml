@@ -2,9 +2,9 @@
 # required checks run on it like on any other, so an update that breaks
 # something is caught before it reaches main.
 #
-# Labels are left to .github/workflows/labels.yml, which reads the type from
-# the title ("ci(deps): ..." gives maintenance), so `labels: []` turns off
-# Dependabot's own.
+# Dependabot adds its own labels (dependencies and the ecosystem), and
+# .github/workflows/labels.yml adds the type from the title beside them
+# ("ci(deps): ..." gives maintenance) and the area from the files changed.
 version: 2
 updates:
   # The actions the workflows use, grouped so a month of bumps is one PR.
@@ -18,7 +18,6 @@ updates:
     commit-message:
       prefix: ci
       include: scope
-    labels: []
 
   # requirements*.txt state lower bounds, which every new release already
   # meets, so increase-if-necessary leaves them alone and only an exact pin
@@ -31,4 +30,3 @@ updates:
     commit-message:
       prefix: chore
       include: scope
-    labels: []
