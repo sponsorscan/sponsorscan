@@ -423,9 +423,9 @@ class Dashboard:
         self.profile_path = Path(profile_path).resolve() if profile_path else (
             self.workspace / "profile.json")
         if not companies:
-            # Imported here: sponsorscan imports this module lazily as well.
-            from sponsorscan import default_companies
-            companies = default_companies()
+            # The same rule as sponsorscan.default_companies, kept here so this
+            # module does not import sponsorscan, which imports it.
+            companies = "companies.yaml" if Path("companies.yaml").is_file() else ROOT / "companies.yaml"
         self.companies = Path(companies).resolve()
         self.owner = str(self.profile_path)
         self.store = ApplicationStore(self.workspace / "applications.sqlite3")

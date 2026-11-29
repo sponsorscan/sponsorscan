@@ -703,8 +703,8 @@ def cmd_export_lca(args):
             "built": time.strftime("%Y-%m-%d")}
     pointer = out.with_name("lca.json")
     pointer.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-    print(f"Wrote {out.resolve()} ({len(data) / 1e6:.1f} MB, {employers:,} employers, {held}) "
-          f"and {pointer.resolve()}.\nPublish both:  gh release upload lca-latest {out} {pointer} "
+    print(f"Wrote {out} ({len(data) / 1e6:.1f} MB, {employers:,} employers, {held}) "
+          f"and {pointer}.\nPublish both:  gh release upload lca-latest {out} {pointer} "
           "--clobber")
 
 
