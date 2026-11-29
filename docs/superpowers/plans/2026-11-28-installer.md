@@ -1103,7 +1103,7 @@ $env:SPONSORSCAN_NO_START = "1"
 powershell -NoProfile -ExecutionPolicy ByPass -File .\install.ps1
 ```
 
-Expected: the four steps print, then "SponsorScan is installed in ...". Note: this adds `<scratchpad>\install-test\bin` to the user PATH; Step 4 removes it.
+Expected: the four steps print, then "SponsorScan is installed in ...". Note: this adds `$env:SPONSORSCAN_HOME\bin` to the user PATH; Step 4 removes it.
 
 - [ ] **Step 3: Exercise the launcher from another folder**
 
