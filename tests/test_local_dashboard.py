@@ -569,3 +569,15 @@ def test_changing_the_configured_logo_tries_again(configured_logo_app):
     assert app.bootstrap()["logos"] == {"Cisco Systems": "/logo/cisco.com"}
     assert request(app, "/logo/cisco.com")[0] == 200 and tried == ["https://images.example.org/cisco-2.png"]
 
+
+
+def test_dashboard_reads_the_shipped_company_list_from_another_folder(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    import local_dashboard
+    monkeypatch.chdir(tmp_path)
+    app = local_dashboard.Dashboard(tmp_path / "jobs.db", tmp_path / "workspace")
+    try:
+        assert app.companies == Path(local_dashboard.__file__).resolve().parent / "companies.yaml"
+    finally:
+        app.close()

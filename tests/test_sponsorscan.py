@@ -527,6 +527,34 @@ def test_fetch_summary_names_the_likely_cause(monkeypatch, tmp_path, capsys, err
     assert never is None or never not in out
 
 
+def test_default_companies_is_the_shipped_list_without_a_local_one(tmp_path, monkeypatch):
+    from pathlib import Path
+    monkeypatch.chdir(tmp_path)
+    shipped = Path(ss.__file__).resolve().parent / "companies.yaml"
+    assert ss.default_companies() == str(shipped)
+    (tmp_path / "companies.yaml").write_text("companies: {}\n", encoding="utf-8")
+    assert ss.default_companies() == "companies.yaml"
+
+
+def test_discover_extends_the_shipped_list_when_out_is_missing(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    base = ss.discover_base("companies.yaml", merge=True)
+    assert any(entry["slug"] == "stripe" for entry in base["greenhouse"])
+
+
+def test_discover_starts_a_new_custom_list_empty(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert ss.discover_base("my_companies.yaml", merge=True) == {}
+
+
+def test_discover_adds_to_out_when_it_exists(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "companies.yaml").write_text("companies:\n  lever:\n    - {slug: acme}\n",
+                                             encoding="utf-8")
+    assert ss.discover_base("companies.yaml", merge=True) == {"lever": [{"slug": "acme"}]}
+    assert ss.discover_base("companies.yaml", merge=False) == {}
+
+
 # --------------------------------------------------------- senior titles
 
 @pytest.mark.parametrize("title, senior", [

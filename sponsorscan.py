@@ -55,6 +55,19 @@ except ImportError:
 
 DB_PATH = os.environ.get("SPONSORSCAN_DB", "sponsorscan.db")
 UA = {"User-Agent": "sponsorscan/1.0 (personal job search tool)"}
+# The folder this file lives in. An installed copy runs from its data folder,
+# with the code in app/, so shipped files are found from here, not the cwd.
+CODE_DIR = Path(__file__).resolve().parent
+
+
+def default_companies():
+    """./companies.yaml when there is one, else the list shipped beside the code.
+
+    In an installed copy companies.yaml exists in the data folder only once the
+    user has customized the list (by hand or with discover), so each update's
+    list reaches everyone else. In a clone both are the same file.
+    """
+    return "companies.yaml" if os.path.isfile("companies.yaml") else str(CODE_DIR / "companies.yaml")
 
 
 # ---------------------------------------------------------------- normalization
@@ -1414,6 +1427,28 @@ def _discover_workday(con, candidates, args):
     return found
 
 
+def discover_base(out, merge):
+    """The company list discover adds its finds to.
+
+    --out when it exists. A missing ./companies.yaml, the default, means an
+    installed copy whose user has not customized the list yet, so its finds
+    extend the shipped employers instead of replacing them. Any other new --out
+    file starts empty, holding only what discover confirms.
+    """
+    if not merge:
+        return {}
+    if os.path.exists(out):
+        source = out
+    elif out == "companies.yaml":
+        source = default_companies()
+    else:
+        return {}
+    if not os.path.exists(source):
+        return {}
+    with open(source, encoding="utf-8") as fh:
+        return (yaml.safe_load(fh) or {}).get("companies") or {}
+
+
 def cmd_discover(args):
     con = connect()
     roles = [r.strip().lower() for r in args.roles.split(",") if r.strip()] \
@@ -1526,12 +1561,7 @@ def cmd_discover(args):
             if prev is None or n > prev[2]:
                 by_display[display] = ("workday", board, n, certified)
 
-    existing = {}
-    if os.path.exists(args.out):
-        with open(args.out, encoding="utf-8") as fh:
-            cfg = yaml.safe_load(fh) or {}
-        if args.merge:
-            existing = cfg.get("companies") or {}
+    existing = discover_base(args.out, args.merge)
 
     # Providers discover cannot probe, such as Workday, are carried over as-is.
     merged = {p: list(v or []) for p, v in existing.items()}
@@ -1873,7 +1903,7 @@ def main():
     x.set_defaults(func=cmd_export_lca)
 
     b = sub.add_parser("fetch-jobs", help="Pull live postings from ATS job boards")
-    b.add_argument("--companies", default="companies.yaml")
+    b.add_argument("--companies", default=default_companies())
     b.add_argument("--replace", action="store_true")
     b.add_argument("--delay", type=float, default=0.4, help="Seconds between boards")
     b.add_argument("--workday-days", type=int, default=WORKDAY_MAX_AGE_DAYS,
@@ -1926,7 +1956,7 @@ def main():
                          help="Check each pipeline stage and report what to fix")
     doc.add_argument("--profile", default=None,
                      help="Profile to validate; omitted skips the profile checks")
-    doc.add_argument("--companies", default="companies.yaml")
+    doc.add_argument("--companies", default=default_companies())
     doc.add_argument("--db", default=None,
                      help="Database to inspect; defaults to SPONSORSCAN_DB or ./sponsorscan.db")
     doc.set_defaults(func=cmd_doctor)
@@ -1935,7 +1965,7 @@ def main():
     dashboard.add_argument("--profile", default=None,
                            help="Existing profile; otherwise use the local onboarding screen")
     dashboard.add_argument("--db", default=None, help="Existing job database")
-    dashboard.add_argument("--companies", default="companies.yaml")
+    dashboard.add_argument("--companies", default=default_companies())
     dashboard.add_argument("--workspace", default=".sponsorscan-dashboard",
                            help="Private folder for dashboard profile and application history")
     dashboard.add_argument("--port", type=int, default=8765)
