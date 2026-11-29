@@ -134,7 +134,7 @@ companies:
     - {slug: carvana, name: Carvana, domain: carvana.com}
     - {slug: healthverity, name: HealthVerity, domain: healthverity.com}
     - {slug: boomilp, name: Boomi, domain: boomi.com}
-    - {slug: 8451, name: 84.51, domain: 8451.com}
+    - {slug: "8451", name: "84.51", domain: 8451.com}
     - {slug: apptronik, name: Apptronik, domain: apptronik.com}
     - {slug: figureai, name: Figure AI, domain: figure.ai}
     - {slug: psiquantum, name: PsiQuantum, domain: psiquantum.com}

@@ -1199,3 +1199,15 @@ def test_workday_slug_can_narrow_a_big_board_by_category(monkeypatch):
     assert sent[0] == ("https://walmart.wd504.myworkdayjobs.com/wday/cxs/walmart/WalmartExternal/jobs",
                        {"jobFamilyGroup": ["tech", "data"]})
     assert sent[1][1] == {}
+
+
+def test_every_shipped_board_names_its_slug_and_employer_as_text():
+    """YAML reads an unquoted 8451 as a number, which broke the 84.51 entry."""
+    from pathlib import Path
+
+    import yaml
+    shipped = Path(ss.__file__).resolve().parent / "companies.yaml"
+    companies = yaml.safe_load(shipped.read_text(encoding="utf-8"))["companies"]
+    not_text = [(provider, entry) for provider, entries in companies.items() for entry in entries
+                if not all(isinstance(entry.get(key, ""), str) for key in ("slug", "name", "lca_name", "domain"))]
+    assert not_text == []
