@@ -438,6 +438,27 @@ def test_workday_board_fails_when_it_keeps_refusing(monkeypatch, slept):
     assert slept == list(ss.WORKDAY_BACKOFF)
 
 
+@pytest.mark.parametrize("error, says, never", [
+    ("404 Client Error: Not Found", "slug", None),
+    ("429 Client Error: Too Many Requests", "slow down", "slug"),
+    ("HTTPSConnectionPool: Read timed out", "temporary", "slug"),
+])
+def test_fetch_summary_names_the_likely_cause(monkeypatch, tmp_path, capsys, error, says, never):
+    import argparse
+
+    def failing(slug):
+        raise RuntimeError(error)
+
+    monkeypatch.setattr(ss, "DB_PATH", str(tmp_path / "t.db"))
+    monkeypatch.setattr(ss, "FETCHERS", {"greenhouse": failing})
+    companies = tmp_path / "companies.yaml"
+    companies.write_text("companies:\n  greenhouse:\n    - {slug: acme, name: Acme}\n", encoding="utf-8")
+    ss.cmd_fetch_jobs(argparse.Namespace(companies=str(companies), replace=True, delay=0, workday_days=2))
+    out = capsys.readouterr().out
+    assert says in out
+    assert never is None or never not in out
+
+
 # --------------------------------------------------------- senior titles
 
 @pytest.mark.parametrize("title, senior", [

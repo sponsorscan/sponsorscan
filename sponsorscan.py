@@ -1150,9 +1150,33 @@ def cmd_fetch_jobs(args):
     con.close()
     print(f"\n{total:,} postings stored.")
     if failed:
-        print(f"{len(failed)} board(s) failed. Usually a wrong slug:")
+        print(f"{len(failed)} board(s) failed:")
         for f in failed:
             print("  -", f)
+        for hint in failure_hints(failed):
+            print(hint)
+
+
+def failure_hints(errors):
+    """What the failed boards' errors usually mean, one sentence per kind present.
+
+    A rate limit or a timeout is not a wrong slug, and saying so sends people
+    editing companies.yaml when the board is fine. scripts/send_job_email.py
+    keeps a copy, since the scripts do not import this module.
+    """
+    errors = [str(e) for e in errors]
+    limited = [e for e in errors if "429" in e or "refused" in e]
+    missing = [e for e in errors if "404" in e]
+    hints = []
+    if missing:
+        hints.append("A 404 that repeats run after run means the board moved or its "
+                     "slug in companies.yaml is wrong.")
+    if limited:
+        hints.append("A 429 means the site asked us to slow down. Workday turns away many "
+                     "cloud servers, so its boards may need a fetch from a home connection.")
+    if len(missing) + len(limited) < len(errors):
+        hints.append("Other errors, such as timeouts, are usually temporary and clear on the next run.")
+    return hints
 
 
 # ------------------------------------------------------------------- discover
