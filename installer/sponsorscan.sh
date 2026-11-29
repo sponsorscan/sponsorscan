@@ -3,13 +3,16 @@
 #
 # It runs SponsorScan from the install folder, so the database, profiles and
 # reports live there whichever folder it is started from. Once a day it lets
-# app/updater.py prepare a newer commit of main in app.next/, which it swaps in
-# here, after Python has exited. docs/REFERENCE.md#installed-copy has the details.
+# the updater prepare a newer commit of main in app.next/, which it swaps in
+# here, after Python has exited. The updater runs from its own copy in bin/,
+# refreshed after each update, so a version without a working updater can never
+# stop the next one. docs/REFERENCE.md#installed-copy has the details.
 SPONSORSCAN_HOME="$(cd "$(dirname "$0")/.." && pwd -P)" || exit 1
 export SPONSORSCAN_HOME
 export UV_PYTHON_INSTALL_DIR="$SPONSORSCAN_HOME/python" UV_CACHE_DIR="$SPONSORSCAN_HOME/cache"
 cd "$SPONSORSCAN_HOME" || exit 1
 PY="$SPONSORSCAN_HOME/.venv/bin/python"
+UPDATER="$SPONSORSCAN_HOME/bin/updater.py"
 
 short() { cut -c1-7 "$1/.sponsorscan-commit" 2>/dev/null; }
 
@@ -19,6 +22,7 @@ swap() {
   rm -rf app.previous
   mv app app.previous || return 0
   if mv app.next app; then
+    [ ! -f app/updater.py ] || cp app/updater.py "$UPDATER"
     echo "Updated SponsorScan to $(short app)."
   else
     mv app.previous app
@@ -29,13 +33,13 @@ case "${1:-}" in
   update)
     if [ "${2:-}" = "--undo" ]; then
       [ -d app.previous ] || { echo "There is no earlier version to go back to." >&2; exit 1; }
-      "$PY" app/updater.py skip "$(cat app/.sponsorscan-commit)"
+      "$PY" "$UPDATER" skip "$(cat app/.sponsorscan-commit)"
       rm -rf app.undone
       { mv app app.undone && mv app.previous app && rm -rf app.undone; } || exit 1
       echo "Back on $(short app). SponsorScan skips the version you undid and updates again when a newer one lands."
       exit 0
     fi
-    "$PY" app/updater.py check --force || exit 1
+    "$PY" "$UPDATER" check --force || exit 1
     swap
     exit 0
     ;;
@@ -47,7 +51,7 @@ case "${1:-}" in
     read -r wipe
     case "$wipe" in
       [yY]*) ;;
-      *) "$PY" app/updater.py keep-data "$HOME/sponsorscan-data" || exit 1 ;;
+      *) "$PY" "$UPDATER" keep-data "$HOME/sponsorscan-data" || exit 1 ;;
     esac
     for rc in "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.profile"; do
       if [ -f "$rc" ] && grep -q '# added by SponsorScan' "$rc"; then
@@ -63,6 +67,6 @@ case "${1:-}" in
     ;;
 esac
 
-[ -n "${SPONSORSCAN_NO_UPDATE:-}" ] || "$PY" app/updater.py check 2>/dev/null
+[ -n "${SPONSORSCAN_NO_UPDATE:-}" ] || "$PY" "$UPDATER" check 2>/dev/null
 swap
 exec "$PY" app/sponsorscan.py "$@"

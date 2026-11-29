@@ -52,6 +52,7 @@ boards for weeks.
 ```
 ~/.sponsorscan/                    Windows: %USERPROFILE%\.sponsorscan
   bin/sponsorscan                  the command (sponsorscan.cmd on Windows), on PATH
+  bin/updater.py                   the updater's own copy, refreshed after each update
   bin/uv                           a private copy of uv
   python/                          Python 3.12, installed by uv
   .venv/                           SponsorScan's dependencies
@@ -130,7 +131,11 @@ step that failed and what to try next (for example, a network that blocks
 
 The command runs in two phases on each start:
 
-1. **Prepare** (Python, `app/updater.py`). Skipped when the last check was less
+1. **Prepare** (Python, `bin/updater.py`: a copy of `updater.py` that the
+   launcher refreshes from `app/` after each update, so a version without a
+   working updater can never stop the next one. Running `app/updater.py`
+   directly broke `--undo` in testing, when the swapped-in version had no
+   updater). Skipped when the last check was less
    than 24 hours ago, when `SPONSORSCAN_NO_UPDATE=1`, or when the command is
    `update` (which checks on its own terms) or `uninstall`. Otherwise it asks the
    GitHub API for `main`'s latest commit,

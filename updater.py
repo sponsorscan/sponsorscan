@@ -3,7 +3,7 @@
 install.sh and install.ps1 install SponsorScan into one folder
 (docs/REFERENCE.md#installed-copy):
 
-    bin/            the `sponsorscan` command, and uv
+    bin/            the `sponsorscan` command, uv, and a copy of this file
     app/            the code of one commit of main, named in app/.sponsorscan-commit
     app.next/       a newer commit, prepared here and swapped in by the command
     app.previous/   the code before the last swap, for `sponsorscan update --undo`
@@ -14,16 +14,17 @@ folders after Python has exited, because Windows will not rename a folder whose
 files are open. It never touches the user's data, and a failure at any step
 leaves the installed copy as it was.
 
-The command calls it as:
+The command runs the copy in bin/, which it refreshes from app/ after each
+update, so a version that lacks a working updater can never stop the next one:
 
-    python app/updater.py check [--force]   prepare app.next/ if main has moved on
-    python app/updater.py skip SHA          stop updating to SHA (after --undo)
-    python app/updater.py keep-data DEST    move the user's files out (uninstall)
+    python bin/updater.py check [--force]   prepare app.next/ if main has moved on
+    python bin/updater.py skip SHA          stop updating to SHA (after --undo)
+    python bin/updater.py keep-data DEST    move the user's files out (uninstall)
 
 Environment variables:
 
 SPONSORSCAN_HOME
-    The install folder. Set by the command; defaults to the folder above app/.
+    The install folder. Set by the command; defaults to the folder above bin/.
 
 GITHUB_TOKEN
     Optional. Sent with the GitHub API request; CI sets it to stay under the

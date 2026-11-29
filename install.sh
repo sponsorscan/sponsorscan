@@ -78,6 +78,7 @@ mv "$TMP/app" "$HOME_DIR/app"
 say "  4/4  The sponsorscan command"
 tr -d '\r' < "$HOME_DIR/app/installer/sponsorscan.sh" > "$BIN/sponsorscan"
 chmod +x "$BIN/sponsorscan"
+cp "$HOME_DIR/app/updater.py" "$BIN/updater.py"
 printf '{"last_check": %s}\n' "$(date +%s)" > "$HOME_DIR/.sponsorscan-install.json"
 
 LINE="export PATH=\"$BIN:\$PATH\"  # added by SponsorScan"
