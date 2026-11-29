@@ -27,31 +27,31 @@ highest fiscal year and quarter, and skip the record-layout PDFs next to them.
 The browser saves them to your Downloads folder. DOL refuses downloads that do
 not come from a browser, so a script or `curl` gets an error page.
 
-The exact filenames change each quarter. Replace the example filenames below
-with the files you downloaded. The first is loaded with `--replace`, which
-clears any LCA data loaded before; the others add their quarters to it.
+`load-lca` takes all four in one command. `FY2026_Q*` below matches them; change
+the year when the newest files have another. `--replace` clears any LCA data
+loaded before.
 
 ### Windows PowerShell
 
 ```powershell
-python sponsorscan.py load-lca "$HOME\Downloads\LCA_Disclosure_Data_FY2026_Q1.xlsx" --replace
-python sponsorscan.py load-lca "$HOME\Downloads\LCA_Disclosure_Data_FY2026_Q2.xlsx"
-python sponsorscan.py load-lca "$HOME\Downloads\LCA_Disclosure_Data_FY2026_Q3.xlsx"
-python sponsorscan.py load-lca "$HOME\Downloads\LCA_Disclosure_Data_FY2026_Q4.xlsx"
+python sponsorscan.py load-lca (Get-ChildItem "$HOME\Downloads\LCA_Disclosure_Data_FY2026_Q*.xlsx").FullName --replace
 ```
 
-If the filename contains spaces, keep the path inside quotation marks.
+PowerShell does not expand `*` for programs such as Python, so `Get-ChildItem`
+lists the files and `.FullName` passes their full paths.
 
 ### macOS and Linux
 
 ```bash
-python sponsorscan.py load-lca ~/Downloads/LCA_Disclosure_Data_FY2026_Q1.xlsx --replace
-python sponsorscan.py load-lca ~/Downloads/LCA_Disclosure_Data_FY2026_Q2.xlsx
-python sponsorscan.py load-lca ~/Downloads/LCA_Disclosure_Data_FY2026_Q3.xlsx
-python sponsorscan.py load-lca ~/Downloads/LCA_Disclosure_Data_FY2026_Q4.xlsx
+python sponsorscan.py load-lca ~/Downloads/LCA_Disclosure_Data_FY2026_Q*.xlsx --replace
 ```
 
-Each file takes a minute or so. Together they build a local SQLite database of
+Naming the files one by one works too, in any order:
+`load-lca Q1.xlsx Q2.xlsx Q3.xlsx Q4.xlsx --replace`.
+
+Each file takes a minute or so. `load-lca` downloads and reads every file before
+it changes the database, so a file that fails leaves the database as it was.
+Together they build a local SQLite database of
 employers with certified, denied, and withdrawn counts, the roles they filed
 for, and the states in which they filed. The row count `load-lca` prints
 includes blank rows that DOL leaves at the end of some files, so it can be
@@ -66,10 +66,7 @@ More history means more files. After the four above, load older ones the same
 way, without `--replace`. For FY2025 as well:
 
 ```powershell
-python sponsorscan.py load-lca "$HOME\Downloads\LCA_Disclosure_Data_FY2025_Q1.xlsx"
-python sponsorscan.py load-lca "$HOME\Downloads\LCA_Disclosure_Data_FY2025_Q2.xlsx"
-python sponsorscan.py load-lca "$HOME\Downloads\LCA_Disclosure_Data_FY2025_Q3.xlsx"
-python sponsorscan.py load-lca "$HOME\Downloads\LCA_Disclosure_Data_FY2025_Q4.xlsx"
+python sponsorscan.py load-lca (Get-ChildItem "$HOME\Downloads\LCA_Disclosure_Data_FY2025_Q*.xlsx").FullName
 ```
 
 DOL has not always published quarters the same way. The files hold one quarter
@@ -80,8 +77,8 @@ replaces exactly the quarters it contains. Files that overlap never count a
 filing twice, and loading the same file again changes nothing. The quarters come
 from the decision dates, so a renamed file still lands in the right place.
 
-After each file, `load-lca` prints the quarters the database now covers, such as
-FY2025 Q1-Q4, FY2026 Q1-Q4 after the eight files above.
+After storing each file, `load-lca` prints the quarters the database now covers,
+ending with FY2025 Q1-Q4, FY2026 Q1-Q4 after the eight files above.
 
 ### The prebuilt table
 
@@ -108,20 +105,16 @@ name the new quarters and files:
 
 ```powershell
 $env:SPONSORSCAN_DB = "refresh.db"
-python sponsorscan.py load-lca "$HOME\Downloads\LCA_Disclosure_Data_FY2026_Q1.xlsx" --replace
-python sponsorscan.py load-lca "$HOME\Downloads\LCA_Disclosure_Data_FY2026_Q2.xlsx"
-python sponsorscan.py load-lca "$HOME\Downloads\LCA_Disclosure_Data_FY2026_Q3.xlsx"
-python sponsorscan.py load-lca "$HOME\Downloads\LCA_Disclosure_Data_FY2026_Q4.xlsx"
-python sponsorscan.py load-lca "$HOME\Downloads\PERM_Disclosure_Data_FY2025_Q4.xlsx"
-python sponsorscan.py load-lca "$HOME\Downloads\PERM_Disclosure_Data_FY2026_Q4.xlsx"
+python sponsorscan.py load-lca (Get-ChildItem "$HOME\Downloads\LCA_Disclosure_Data_FY2026_Q*.xlsx", "$HOME\Downloads\PERM_Disclosure_Data_FY202[56]_Q4.xlsx").FullName --replace
 python sponsorscan.py export-lca lca.ndjson.gz
 gh release upload lca-latest lca.ndjson.gz lca.json --clobber
 ```
 
-`SPONSORSCAN_DB` keeps the build apart from your own `sponsorscan.db`. Read the
-quarters `load-lca` prints after each file before uploading: a file that holds
-fewer quarters than expected shows up there, and DOL has changed what its files
-hold before. `export-lca` always writes the same bytes for the same
+`SPONSORSCAN_DB` keeps the build apart from your own `sponsorscan.db`, and
+`--replace` clears each kind of filing before its first file. Read the quarters
+`load-lca` prints for each file before uploading: a file that holds fewer
+quarters than expected shows up there, and DOL has changed what its files hold
+before. `export-lca` always writes the same bytes for the same
 data, so the checksum changes only when the data does.
 
 ### Green card (PERM) filings
@@ -139,21 +132,27 @@ python sponsorscan.py load-lca "$HOME\Downloads\PERM_Disclosure_Data_FY2026_Q4.x
 
 `load-lca` recognises a PERM file by its columns and stores it per quarter
 beside the LCA filings, with the same rules: files that overlap never count a
-filing twice, and reloading changes nothing. `--replace` on a PERM file clears
-the green card filings only, and on an LCA file the LCA filings only. "Certified
+filing twice, and reloading changes nothing. `--replace` clears the green card
+filings before the first PERM file, and the LCA filings before the first LCA
+file, so one command can load both kinds. "Certified
 - Expired" counts as certified: DOL approved it, and the employer did not take
 the next step in time. The prebuilt table includes the green card filings, so
 `load-lca --prebuilt` loads them too.
 
-### Resolving the file automatically
+### Resolving the files automatically
 
 ```powershell
 python sponsorscan.py load-lca --latest --replace
 ```
 
-`--latest` reads the DOL performance page, picks the highest fiscal year and
-quarter among the linked LCA disclosure files, prints the URL it resolved, and
-asks before downloading. It cannot be combined with an explicit path.
+`--latest` reads the DOL performance page, picks the four newest quarters among
+the linked LCA disclosure files, prints their URLs, and asks before downloading.
+It cannot be combined with explicit paths. DOL refuses requests that do not come
+from a browser on most networks, so expect it to fail, and the database is left
+as it was either way. When only the downloads are refused, `load-lca` prints the
+four links to open in a browser and the one command that loads them from your
+Downloads folder. When the page itself is refused, it says to download the files
+by hand, as in [Get the LCA data](#1-get-the-lca-data).
 
 The DOL restructuring that page is the expected failure, so a lookup that finds
 nothing exits with the manual instructions rather than a traceback, and passing
@@ -622,42 +621,47 @@ the cached copy if the refresh fails. A run fails only when there is no cached
 copy at all, which is the very first run, or when the cache has expired after 7
 days without a run.
 
-To give it a way in, download the latest **LCA Programs (H-1B, H-1B1, E-3)**
-file in a browser, put it somewhere the runner can fetch without logging in,
-and point a repository variable at it:
+To give it a way in, download the four newest **LCA Programs (H-1B, H-1B1,
+E-3)** files in a browser (one per quarter, see
+[Get the LCA data](#1-get-the-lca-data)), put them somewhere the runner can
+fetch without logging in, and point a repository variable at them, with the
+URLs separated by spaces:
 
 ```text
 Repository Settings
   -> Secrets and variables
   -> Actions
   -> Variables
-  -> LCA_FILE_URL = https://.../LCA_Disclosure_Data_FY2026_Q3.xlsx
+  -> LCA_FILE_URL = https://.../LCA_Disclosure_Data_FY2026_Q1.xlsx https://.../LCA_Disclosure_Data_FY2026_Q2.xlsx https://.../LCA_Disclosure_Data_FY2026_Q3.xlsx https://.../LCA_Disclosure_Data_FY2026_Q4.xlsx
 ```
 
-The runner downloads the URL without logging in, so it must be public. A GitHub
-release in a **public** repository works. The DOL file is public government
-data, so it is fine to host it in a public repository even when your SponsorScan
-copy is private. In the browser:
+The runner downloads the URLs without logging in, so they must be public. A
+GitHub release in a **public** repository works. The DOL files are public
+government data, so it is fine to host them in a public repository even when
+your SponsorScan copy is private. In the browser:
 
 1. Open a public repository you own and click **Releases** in the right-hand
    sidebar, then **Draft a new release**.
-2. Under **Choose a tag**, type a name such as `lca-fy2026-q4` and click
+2. Under **Choose a tag**, type a name such as `lca-fy2026` and click
    **Create new tag**.
-3. Drag the downloaded `.xlsx` onto the **Attach binaries** box, wait for the
-   upload to finish, and click **Publish release**.
-4. Under **Assets** on the published release, right-click the `.xlsx` and copy
-   the link. It looks like
-   `https://github.com/<you>/<repo>/releases/download/lca-fy2026-q4/LCA_Disclosure_Data_FY2026_Q4.xlsx`.
-   That is the value for `LCA_FILE_URL`.
+3. Drag the four downloaded `.xlsx` files onto the **Attach binaries** box, wait
+   for the uploads to finish, and click **Publish release**.
+4. Under **Assets** on the published release, right-click each `.xlsx` and copy
+   its link. Each looks like
+   `https://github.com/<you>/<repo>/releases/download/lca-fy2026/LCA_Disclosure_Data_FY2026_Q4.xlsx`.
+   The four links, separated by spaces, are the value for `LCA_FILE_URL`.
 
 With the GitHub CLI, the same release is one command:
 
 ```powershell
-gh release create lca-fy2026-q4 "$HOME\Downloads\LCA_Disclosure_Data_FY2026_Q4.xlsx" --repo <you>/<public-repo> --title "LCA data FY2026 Q4"
+gh release create lca-fy2026 (Get-ChildItem "$HOME\Downloads\LCA_Disclosure_Data_FY2026_Q*.xlsx").FullName --repo <you>/<public-repo> --title "LCA data FY2026"
 ```
 
-The variable is only used when `--latest` fails. Update it when you want a newer
-quarter; until then the cached copy keeps the workflow running.
+The variable is only used when the prebuilt table and `--latest` both fail.
+Update it when you want newer quarters; until then the cached copy keeps the
+workflow running. An older copy of the workflow quotes the variable, which works
+only with a single URL; copy the `Load LCA data` step again from
+`workflows/sponsorscan.example.yml` to use several.
 
 ## Running the offline checks
 

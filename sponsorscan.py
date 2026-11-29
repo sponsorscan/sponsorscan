@@ -13,7 +13,7 @@ Two data sources, both of which are structurally durable:
      the employer with no aggregator in between to abandon it.
 
 Usage:
-    python sponsorscan.py load-lca --latest
+    python sponsorscan.py load-lca --prebuilt --replace
     python sponsorscan.py fetch-jobs
     python sponsorscan.py report --out matches.csv
 
@@ -371,44 +371,86 @@ def _iter_rows(path):
 
 
 def _resolve_latest_lca():
-    """Find the newest LCA disclosure file linked from the DOL page.
+    """Find the four newest quarterly LCA files linked from the DOL page.
 
-    Returns the URL, or exits with the manual instructions. A DOL redesign is
-    the expected failure here, so it must not surface as a traceback.
+    Returns their URLs, oldest first, or exits with the manual instructions. A
+    DOL redesign is the expected failure here, so it must not surface as a
+    traceback.
     """
     import onboarding
 
-    print(f"Looking for the newest disclosure file on {onboarding.DOL_PERFORMANCE_PAGE}")
+    print(f"Looking for the newest disclosure files on {onboarding.DOL_PERFORMANCE_PAGE}")
     try:
         r = requests.get(onboarding.DOL_PERFORMANCE_PAGE, headers=UA, timeout=60)
         r.raise_for_status()
-        url = onboarding.latest_lca_link(r.text, onboarding.DOL_PERFORMANCE_PAGE)
+        urls = onboarding.latest_lca_links(r.text, onboarding.DOL_PERFORMANCE_PAGE)
     except requests.RequestException as exc:
-        url = None
+        urls = []
         print(f"Could not reach the DOL site: {exc}")
 
-    if not url:
+    if not urls:
         raise SystemExit(
-            "Could not resolve a disclosure link automatically.\n"
-            f"Open {onboarding.DOL_PERFORMANCE_PAGE}, download the most recent\n"
-            "'LCA Programs (H-1B, H-1B1, E-3)' file, then run:\n"
-            "  python sponsorscan.py load-lca <downloaded file> --replace")
+            "Could not resolve the disclosure links automatically.\n"
+            f"Open {onboarding.DOL_PERFORMANCE_PAGE}, download the four most recent\n"
+            "'LCA Programs (H-1B, H-1B1, E-3)' files, one per quarter, then run:\n"
+            "  python sponsorscan.py load-lca <the four files> --replace")
 
-    print(f"Found {url}")
+    print("Found:\n" + "".join(f"  {url}\n" for url in urls), end="")
     if sys.stdin.isatty():
-        reply = input("Download this file? (Y/n): ").strip().lower()
-        if reply.startswith("n"):
+        reply = input(f"Download {len(urls)} file(s) of 60-120 MB each? (Y/n): ")
+        if reply.strip().lower().startswith("n"):
             raise SystemExit("Cancelled.")
-    return url
+    return urls
+
+
+def _is_url(source):
+    return source.startswith(("http://", "https://"))
+
+
+def _download(url, sources, replace):
+    """Save `url` in the current folder and return the file's name.
+
+    On failure, exits with the browser route instead: DOL refuses downloads
+    that do not come from a browser on most networks, so it lists every URL of
+    the command to open by hand, then the command that loads the saved files.
+    """
+    import onboarding
+
+    local = onboarding.local_filename_for(url)
+    print(f"Downloading {url} -> {local} (DOL's files are 60-120 MB each)")
+    try:
+        with requests.get(url, stream=True, headers=UA, timeout=120) as r:
+            r.raise_for_status()
+            with open(local, "wb") as fh:
+                for chunk in r.iter_content(1 << 20):
+                    fh.write(chunk)
+    except requests.RequestException as exc:
+        if os.path.exists(local):
+            os.remove(local)  # a partial file would load as a short dataset
+        # Browsers save to Downloads, and a full path works from any folder.
+        downloads = Path.home() / "Downloads"
+        files = " ".join(
+            f'"{downloads / onboarding.local_filename_for(s)}"' if _is_url(s) else f'"{s}"'
+            for s in sources)
+        # Nothing has been stored yet, so an existing database is intact.
+        raise SystemExit(
+            f"Could not download {url}: {exc}\n"
+            "Nothing was changed. DOL refuses downloads that do not come from a "
+            "browser on most networks. Open each of these in a browser:\n"
+            + "".join(f"  {s}\n" for s in sources if _is_url(s))
+            + "then load them with:\n"
+            f"  python sponsorscan.py load-lca {files}{' --replace' if replace else ''}")
+    return local
 
 
 def cmd_load_lca(args):
     prebuilt = getattr(args, "prebuilt", None)
-    if args.latest and args.path:
+    paths = list(args.path or [])
+    if args.latest and paths:
         raise SystemExit(
             "argument --latest: not allowed with an explicit path. "
             "Pass one or the other.")
-    if prebuilt and (args.latest or args.path):
+    if prebuilt and (args.latest or paths):
         raise SystemExit("argument --prebuilt: not allowed with --latest or a path. "
                          "Pass one of them.")
     if prebuilt:
@@ -420,47 +462,43 @@ def cmd_load_lca(args):
             _store_quarters(quarters, f"prebuilt {meta.get('built', '')}".strip(),
                             args.replace, kind)
         return
-    if not args.latest and not args.path:
+    if not args.latest and not paths:
         raise SystemExit(
-            "Provide a path to a disclosure file, pass --latest to resolve the newest "
-            "one from the DOL site, or pass --prebuilt for the table SponsorScan "
+            "Provide one or more disclosure files, pass --latest to resolve the newest "
+            "ones from the DOL site, or pass --prebuilt for the table SponsorScan "
             "publishes.")
 
-    src = _resolve_latest_lca() if args.latest else args.path
-    if src.startswith(("http://", "https://")):
-        import onboarding
-        local = onboarding.local_filename_for(src)
-        print(f"Downloading {src} -> {local} (this file is typically 100-400 MB)")
-        try:
-            with requests.get(src, stream=True, headers=UA, timeout=120) as r:
-                r.raise_for_status()
-                with open(local, "wb") as fh:
-                    for chunk in r.iter_content(1 << 20):
-                        fh.write(chunk)
-        except requests.RequestException as exc:
-            if os.path.exists(local):
-                os.remove(local)  # a partial file would load as a short dataset
-            # Nothing has been deleted yet, so an existing database is intact.
-            raise SystemExit(
-                f"Could not download {src}: {exc}\n"
-                "The DOL site blocks some networks, including GitHub's runners. "
-                "Download the file in a browser and pass its local path instead.")
-        src = local
+    sources = _resolve_latest_lca() if args.latest else paths
+    for src in sources:  # before any download, which can take minutes
+        if not _is_url(src) and not os.path.exists(src):
+            raise SystemExit(f"No such file: {src}")
+    # Every file is downloaded and read before anything is stored: storing the
+    # first with --replace clears what was there, so a later file that fails
+    # must not be found out only afterwards.
+    local = [_download(s, sources, args.replace) if _is_url(s) else s for s in sources]
+    read = [_read_disclosure(src) for src in local]
+    cleared = set()  # --replace clears each kind before its first file only
+    for src, (kind, quarters) in zip(local, read):
+        _store_quarters(quarters, os.path.basename(src),
+                        args.replace and kind not in cleared, kind)
+        cleared.add(kind)
 
-    if not os.path.exists(src):
-        raise SystemExit(f"No such file: {src}")
 
-    agg = {}  # (fiscal_year, quarter) -> employer key -> counts
+def _read_disclosure(src):
+    """("lca" or "perm", quarters) from one DOL disclosure file. Stores nothing."""
     rows = _iter_rows(src)
     try:
         header = next(rows)
     except StopIteration:
-        raise SystemExit("File is empty.")
+        raise SystemExit(f"File is empty: {src}")
     if _is_perm(header, src):
-        _load_perm(rows, _resolve_columns(header, PERM_WANTED), src, args.replace)
-        return
-    idx = _resolve_columns(header)
+        return "perm", _read_perm(rows, _resolve_columns(header, PERM_WANTED))
+    return "lca", _read_lca(rows, _resolve_columns(header))
 
+
+def _read_lca(rows, idx):
+    """An LCA file's rows per (fiscal_year, quarter), ready for _store_quarters."""
+    agg = {}  # (fiscal_year, quarter) -> employer key -> counts
     n = 0
     for row in rows:
         n += 1
@@ -519,7 +557,7 @@ def cmd_load_lca(args):
     print(f"Read {n:,} rows, {len({k for e in agg.values() for k in e}):,} "
           f"distinct employers.")
 
-    quarters = {
+    return {
         fyq: [(key, rec["display"], rec["certified"], rec["denied"], rec["withdrawn"],
                json.dumps(_top(rec["titles"], _YEAR_TITLES)),
                json.dumps(_top(rec["states"], _YEAR_STATES)),
@@ -527,11 +565,10 @@ def cmd_load_lca(args):
                rec["secondary"], rec["new_hires"])
               for key, rec in employers.items()]
         for fyq, employers in agg.items()}
-    _store_quarters(quarters, os.path.basename(src), args.replace)
 
 
-def _load_perm(rows, idx, src, replace):
-    """Read a PERM file per quarter, then store it like an LCA file."""
+def _read_perm(rows, idx):
+    """A PERM file's rows per quarter, stored like an LCA file's."""
     agg = {}  # (fiscal_year, quarter) -> employer key -> counts
     n = 0
     for row in rows:
@@ -559,9 +596,8 @@ def _load_perm(rows, idx, src, replace):
         if slot is not None:
             rec["counts"][slot] += 1
     print(f"Read {n:,} rows of green card (PERM) filings.")
-    quarters = {fyq: [(key, rec["display"], *rec["counts"]) for key, rec in emps.items()]
-                for fyq, emps in agg.items()}
-    _store_quarters(quarters, os.path.basename(src), replace, "perm")
+    return {fyq: [(key, rec["display"], *rec["counts"]) for key, rec in emps.items()]
+            for fyq, emps in agg.items()}
 
 
 # Columns of each kind's per-quarter table, in order: what export-lca writes and
@@ -625,8 +661,8 @@ def _store_quarters(quarters, source, replace, kind="lca"):
 
 # ----------------------------------------------------------- prebuilt table
 #
-# Loading DOL's files takes a 100-400 MB download per quarter and minutes of
-# parsing, and DOL blocks GitHub's runners. The per-quarter table those files
+# Loading DOL's files takes a 60-120 MB download per quarter and minutes of
+# parsing, and DOL refuses scripted downloads. The per-quarter table those files
 # produce is a few MB, so each quarter it is built once with `export-lca` and
 # published as the `lca-latest` release, and `load-lca --prebuilt` reads it in
 # seconds. A pointer file names the data file and its SHA-256, so a truncated
@@ -1886,16 +1922,19 @@ def main():
     sub = p.add_subparsers(dest="cmd", required=True)
 
     a = sub.add_parser("load-lca", help="Load DOL LCA disclosure file into SQLite")
-    a.add_argument("path", nargs="?", default=None,
-                   help="Local .xlsx/.csv path, or an https:// URL")
+    a.add_argument("path", nargs="*", default=[],
+                   help="Local .xlsx/.csv files or https:// URLs, as many as needed "
+                        "(DOL publishes one quarter per file)")
     a.add_argument("--latest", action="store_true",
-                   help="Resolve the newest disclosure file from the DOL site "
-                        "instead of passing a path")
+                   help="Resolve the four newest quarterly files from the DOL site "
+                        "instead of passing paths")
     a.add_argument("--prebuilt", nargs="?", const=PREBUILT_LCA_URL, default=None,
                    metavar="POINTER",
                    help="Load the employer table SponsorScan publishes each quarter, "
                         "in seconds instead of minutes (or the lca.json at POINTER)")
-    a.add_argument("--replace", action="store_true", help="Clear existing employer rows first")
+    a.add_argument("--replace", action="store_true",
+                   help="Clear the filings already loaded first: H-1B before the first "
+                        "LCA file, green card before the first PERM file")
     a.set_defaults(func=cmd_load_lca)
 
     x = sub.add_parser("export-lca",

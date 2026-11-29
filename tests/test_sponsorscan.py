@@ -652,7 +652,7 @@ def test_failed_download_exits_cleanly_and_keeps_employers(monkeypatch, tmp_path
     monkeypatch.setattr(requests, "get", _blocked)
     with pytest.raises(SystemExit, match="Could not download"):
         ss.cmd_load_lca(argparse.Namespace(
-            path="https://example.com/LCA_Disclosure_Data_FY2026_Q3.xlsx",
+            path=["https://example.com/LCA_Disclosure_Data_FY2026_Q3.xlsx"],
             latest=False, replace=True))
     assert count() == 1
 
@@ -812,8 +812,10 @@ def _lca_file(path, rows):
 
 
 def _load(path, replace=False):
+    """load-lca with one file, or with a list of them in one command."""
     import argparse
-    ss.cmd_load_lca(argparse.Namespace(path=path, latest=False, replace=replace))
+    paths = [path] if isinstance(path, str) else path
+    ss.cmd_load_lca(argparse.Namespace(path=paths, latest=False, replace=replace))
 
 
 def _employer(tmp_path, norm="acme"):
@@ -872,6 +874,104 @@ def test_replace_starts_over(monkeypatch, tmp_path):
     _load(_lca_file(tmp_path / "b.csv", [(ACME, Q3)] * 2), replace=True)
     assert _employer(tmp_path) == (2, 2026, 2026)
     assert _employer(tmp_path, "old") is None
+
+
+# DOL publishes one quarter per file, so load-lca takes several at once. With
+# --replace, each kind of filing is cleared before its first file only, and
+# nothing changes until every file has been downloaded and read.
+
+def test_several_files_load_in_one_command(monkeypatch, tmp_path):
+    monkeypatch.setattr(ss, "DB_PATH", str(tmp_path / "t.db"))
+    _load(_lca_file(tmp_path / "old.csv", [("Old Co", "2025-09-30")]), replace=True)
+    _load([_lca_file(tmp_path / "q3.csv", [(ACME, Q3)] * 2),
+           _lca_file(tmp_path / "q4.csv", [(ACME, Q4)])], replace=True)
+    assert _employer(tmp_path) == (3, 2026, 2026)
+    assert _employer(tmp_path, "old") is None
+
+
+def test_replace_clears_each_kind_before_its_first_file(monkeypatch, tmp_path):
+    monkeypatch.setattr(ss, "DB_PATH", str(tmp_path / "t.db"))
+    _load(_lca_file(tmp_path / "old.csv", [("Old Co", "2025-09-30")]), replace=True)
+    _load(_perm_file(tmp_path / "oldperm.csv", [("Old Co", "Certified", "2025-09-30")]))
+    _load([_lca_file(tmp_path / "q3.csv", [(ACME, Q3)]),
+           _perm_file(tmp_path / "p1.csv", [(ACME, "Certified", Q1)]),
+           _lca_file(tmp_path / "q4.csv", [(ACME, Q4)]),
+           _perm_file(tmp_path / "p3.csv", [(ACME, "Certified", Q3)])], replace=True)
+    assert _perm(tmp_path) == (2, 2, 2)
+    assert _employer(tmp_path, "old") is None
+
+
+def _serve(files):
+    """A requests.get that serves `files` (URL -> bytes) and answers 403 to the
+    rest, as DOL does to downloads that do not come from a browser."""
+    import io
+
+    def get(url, **kwargs):
+        r = requests.Response()
+        r.url = url
+        r.status_code = 200 if url in files else 403
+        r.raw = io.BytesIO(files.get(url, b""))
+        return r
+    return get
+
+
+def test_a_refused_download_changes_nothing(monkeypatch, tmp_path):
+    # With --replace, storing the first file would clear what was there, so the
+    # second must be known to arrive first.
+    from pathlib import Path
+    monkeypatch.setattr(ss, "DB_PATH", str(tmp_path / "t.db"))
+    _load(_lca_file(tmp_path / "old.csv", [(ACME, "2025-09-30")] * 3), replace=True)
+    q3 = Path(_lca_file(tmp_path / "src.csv", [("New Co", Q3)])).read_bytes()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(requests, "get", _serve({"https://example.com/q3.csv": q3}))
+    with pytest.raises(SystemExit, match="Could not download https://example.com/q4.csv"):
+        _load(["https://example.com/q3.csv", "https://example.com/q4.csv"], replace=True)
+    assert _employer(tmp_path) == (3, 2025, 2025)
+    assert _employer(tmp_path, "new") is None
+
+
+def test_a_missing_local_file_is_reported_before_any_download(monkeypatch, tmp_path):
+    # Not after hundreds of MB of DOL files have come down first.
+    fetched = []
+    monkeypatch.setattr(ss, "DB_PATH", str(tmp_path / "t.db"))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(requests, "get", lambda url, **k: fetched.append(url))
+    with pytest.raises(SystemExit, match="No such file: typo.xlsx"):
+        _load(["https://example.com/q1.csv", "typo.xlsx"])
+    assert fetched == []
+
+
+def test_an_unreadable_later_file_changes_nothing(monkeypatch, tmp_path):
+    monkeypatch.setattr(ss, "DB_PATH", str(tmp_path / "t.db"))
+    _load(_lca_file(tmp_path / "old.csv", [(ACME, "2025-09-30")] * 3), replace=True)
+    broken = tmp_path / "broken.csv"
+    broken.write_text("NOT_A_DISCLOSURE_COLUMN\nvalue\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="required column"):
+        _load([_lca_file(tmp_path / "q3.csv", [("New Co", Q3)]), str(broken)],
+              replace=True)
+    assert _employer(tmp_path) == (3, 2025, 2025)
+    assert _employer(tmp_path, "new") is None
+
+
+def test_latest_names_the_four_newest_files_when_dol_refuses(monkeypatch, tmp_path):
+    import argparse
+    import re
+    import onboarding
+    monkeypatch.setattr(ss, "DB_PATH", str(tmp_path / "t.db"))
+    monkeypatch.chdir(tmp_path)
+    page = "".join(f'<a href="/media/LCA_Disclosure_Data_FY{y}_Q{q}.xlsx">FY{y} Q{q}</a>'
+                   for y, q in [(2025, 4), (2026, 1), (2026, 2), (2026, 3), (2026, 4)])
+    monkeypatch.setattr(requests, "get",
+                        _serve({onboarding.DOL_PERFORMANCE_PAGE: page.encode()}))
+    with pytest.raises(SystemExit) as exc:
+        ss.cmd_load_lca(argparse.Namespace(path=[], latest=True, replace=True))
+    message = str(exc.value)
+    for q in (1, 2, 3, 4):
+        assert f"https://www.dol.gov/media/LCA_Disclosure_Data_FY2026_Q{q}.xlsx" in message
+    assert "FY2025_Q4" not in message
+    # The command that loads them once downloaded, in order, clearing first.
+    assert re.search(r"load-lca .*FY2026_Q1\.xlsx.*FY2026_Q2\.xlsx.*FY2026_Q3\.xlsx"
+                     r".*FY2026_Q4\.xlsx.* --replace", message)
 
 
 def test_load_counts_client_site_placements_and_new_hires(monkeypatch, tmp_path):

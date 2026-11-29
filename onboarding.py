@@ -142,7 +142,7 @@ def check_lca_loaded(con, profile=None) -> CheckResult:
     if not count:
         return CheckResult(
             "LCA data", "FAIL", "No employer records loaded",
-            "python sponsorscan.py load-lca <file.xlsx> --replace")
+            "python sponsorscan.py load-lca --prebuilt --replace")
     return CheckResult("LCA data", "OK", f"{_count(count, 'employer')} loaded")
 
 
@@ -315,7 +315,7 @@ def check_database(path, profile=None) -> CheckResult:
     if not path.exists():
         # Whichever command runs first creates the file. A profile that needs
         # no sponsorship never loads LCA data, so fetch-jobs is its first step.
-        first = "python sponsorscan.py load-lca <file.xlsx> --replace"             if needs_sponsorship(profile) else "python sponsorscan.py fetch-jobs --replace"
+        first = "python sponsorscan.py load-lca --prebuilt --replace"             if needs_sponsorship(profile) else "python sponsorscan.py fetch-jobs --replace"
         return CheckResult("Database", "FAIL", f"{path} not found", first)
     size_mb = path.stat().st_size / (1024 * 1024)
     return CheckResult("Database", "OK", f"{path.name} ({size_mb:.1f} MB)")
@@ -916,17 +916,18 @@ def find_lca_links(html, base_url=DOL_PERFORMANCE_PAGE) -> list[dict]:
     return links
 
 
-def latest_lca_link(html, base_url=DOL_PERFORMANCE_PAGE) -> str | None:
-    """The newest disclosure file on the page, or None when none is found.
+def latest_lca_links(html, base_url=DOL_PERFORMANCE_PAGE, count=4) -> list[str]:
+    """The disclosure files of the newest `count` quarters on the page, oldest first.
 
-    None is the expected answer when the DOL restructures the page, and the
-    caller reports the manual path rather than failing with a traceback.
+    DOL publishes one quarter per file, so a year of filings takes four. A
+    quarter linked twice is taken once. An empty list is the expected answer
+    when the DOL restructures the page, and the caller reports the manual path
+    rather than failing with a traceback.
     """
-    links = find_lca_links(html, base_url)
-    if not links:
-        return None
-    newest = max(links, key=lambda link: (link["fiscal_year"], link["quarter"]))
-    return newest["url"]
+    by_quarter = {}
+    for link in find_lca_links(html, base_url):
+        by_quarter.setdefault((link["fiscal_year"], link["quarter"]), link["url"])
+    return [by_quarter[quarter] for quarter in sorted(by_quarter)[-count:]]
 
 
 def local_filename_for(url) -> str:
