@@ -1,0 +1,34 @@
+# Dependabot opens a pull request when a pinned version falls behind. The
+# required checks run on it like on any other, so an update that breaks
+# something is caught before it reaches main.
+#
+# Labels are left to .github/workflows/labels.yml, which reads the type from
+# the title ("ci(deps): ..." gives maintenance), so `labels: []` turns off
+# Dependabot's own.
+version: 2
+updates:
+  # The actions the workflows use, grouped so a month of bumps is one PR.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
+      include: scope
+    labels: []
+
+  # requirements*.txt state lower bounds, which every new release already
+  # meets, so increase-if-necessary leaves them alone and only an exact pin
+  # (Ruff, in requirements-dev.txt) gets a PR.
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: monthly
+    versioning-strategy: increase-if-necessary
+    commit-message:
+      prefix: chore
+      include: scope
+    labels: []
