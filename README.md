@@ -49,12 +49,65 @@
 
 ## Quick start
 
-You need **Python 3.10 or newer** ([download](https://www.python.org/downloads/);
-on Windows, tick **Add python.exe to PATH** in the installer) and **Git**
-([download](https://git-scm.com/downloads)). Type the commands into a terminal:
-PowerShell on Windows, Terminal on macOS.
+Open a terminal (PowerShell on Windows, Terminal on macOS) and paste one line.
+Nothing needs installing first: it fetches Python and everything SponsorScan uses
+into one folder, `~/.sponsorscan`, then opens the dashboard.
 
-<details open>
+**macOS and Linux**
+
+```bash
+curl -LsSf https://sponsorscan.pages.dev/install.sh | sh
+```
+
+**Windows (PowerShell)**
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://sponsorscan.pages.dev/install.ps1 | iex"
+```
+
+The dashboard opens in your browser at **http://127.0.0.1:8765**. Then:
+
+1. **Create your profile:** your work authorization, target roles, skills and
+   locations. It stays on your computer.
+2. Click **Fetch jobs** to collect current postings, and **Load filing history**
+   for each employer's filings. U.S. citizens and permanent residents can skip
+   the history.
+3. **Open a role** to see why it matched, then save it and track your
+   application.
+
+To open it again, run `sponsorscan dashboard` in a new terminal, from any folder.
+SponsorScan updates itself once a day; if an update ever causes trouble,
+`sponsorscan update --undo` goes back one version. If something isn't working,
+`sponsorscan doctor` checks every step and names the one that needs attention.
+
+The installer is [install.sh](install.sh) and [install.ps1](install.ps1), if you
+want to read it first. Some antivirus tools flag any script piped into
+PowerShell; [installing from source](#install-from-source) avoids that.
+
+### Prefer a spreadsheet?
+
+The same search runs from the command line and writes a CSV that opens in Excel,
+Numbers or Google Sheets:
+
+```bash
+sponsorscan load-lca --prebuilt --replace   # filing history; skip if you don't need sponsorship
+sponsorscan fetch-jobs --replace            # current postings
+sponsorscan report --out matches.csv        # ranked matches
+```
+
+`sponsorscan setup` builds a profile in a few questions, for a report ranked
+against your own skills. See
+[personalized reporting](docs/REFERENCE.md#personalized-reporting). From a source
+checkout, write `python sponsorscan.py` in place of `sponsorscan`.
+
+### Install from source
+
+For development, or if your network blocks the installer's downloads. You need
+**Python 3.10 or newer** ([download](https://www.python.org/downloads/); on
+Windows, tick **Add python.exe to PATH**) and **Git**
+([download](https://git-scm.com/downloads)).
+
+<details>
 <summary><b>Windows (PowerShell)</b></summary>
 
 ```powershell
@@ -83,37 +136,9 @@ python sponsorscan.py dashboard
 
 </details>
 
-The dashboard opens in your browser at **http://127.0.0.1:8765**. Then:
-
-1. **Create your profile:** your work authorization, target roles, skills and
-   locations. It stays on your computer.
-2. Click **Fetch jobs** to collect current postings, and **Load filing history**
-   for each employer's filings. U.S. citizens and permanent residents can skip
-   the history.
-3. **Open a role** to see why it matched, then save it and track your
-   application.
-
 To start it again later, open a terminal in the `sponsorscan` folder, activate
 the environment (`.\.venv\Scripts\Activate.ps1` on Windows,
 `source .venv/bin/activate` elsewhere) and run `python sponsorscan.py dashboard`.
-
-If something isn't working, `python sponsorscan.py doctor` checks every step and
-names the one that needs attention.
-
-### Prefer a spreadsheet?
-
-The same search runs from the command line and writes a CSV that opens in Excel,
-Numbers or Google Sheets:
-
-```bash
-python sponsorscan.py load-lca --prebuilt --replace   # filing history; skip if you don't need sponsorship
-python sponsorscan.py fetch-jobs --replace            # current postings
-python sponsorscan.py report --out matches.csv        # ranked matches
-```
-
-`python sponsorscan.py setup` builds a profile in a few questions, for a report
-ranked against your own skills. See
-[personalized reporting](docs/REFERENCE.md#personalized-reporting).
 
 ## Where the data comes from
 
