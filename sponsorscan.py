@@ -973,14 +973,17 @@ _WORKDAY_AGE = re.compile(r"posted\s+(today|yesterday|(\d+)\+?\s+days?\s+ago)", 
 
 def _workday_json(send):
     """The JSON from send(), once Workday stops answering 429 or the backoff runs out."""
-    for wait in (*WORKDAY_BACKOFF, None):
+    for wait in WORKDAY_BACKOFF:
         r = send()
-        if r.status_code != 429 or wait is None:
-            r.raise_for_status()
-            return r.json()
+        if r.status_code != 429:
+            break
         asked = r.headers.get("Retry-After", "").strip()
         # Retry-After may also be a date; the backoff step stands in for it.
         time.sleep(min(int(asked), WORKDAY_MAX_WAIT) if asked.isdigit() else wait)
+    else:
+        r = send()  # the last try; a 429 now fails the request
+    r.raise_for_status()
+    return r.json()
 
 
 def workday_age_days(posted_on):
