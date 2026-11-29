@@ -543,7 +543,8 @@ GMAIL_APP_PASSWORD
 NOTIFICATION_EMAIL
 ```
 
-from environment variables or GitHub Actions secrets.
+from environment variables, GitHub Actions secrets, or the file that
+[`secrets`](#saving-the-alert-settings) saves.
 
 `GMAIL_ADDRESS` must be a real Gmail account used to send the message. It is not
 the Google Sheets service-account address. `GMAIL_APP_PASSWORD` must belong to
@@ -565,6 +566,57 @@ setup.
 
 Do not commit email passwords, app passwords, recipient addresses, or other
 private configuration to the repository.
+
+## Running everything with one command
+
+`run` does a whole day's work for one profile: it refreshes the employer data,
+fetches the job boards, writes the report, and sends each alert you have set up.
+Save the alert settings once with `secrets`, then `run` needs nothing typed:
+
+```powershell
+python sponsorscan.py secrets
+python sponsorscan.py run
+```
+
+On the installed copy these are `sponsorscan secrets` and `sponsorscan run`. In
+order, `run`:
+
+1. Picks the profile: `--profile` if given, otherwise the dashboard's
+   (`.sponsorscan-dashboard/profile.json`), otherwise the only profile in
+   `profiles/` that is not an example. It prints the one it uses.
+2. For a profile that needs sponsorship, loads the published employer table when
+   none is loaded or a newer one has been published. Data loaded from DOL's own
+   files is left alone, and if the check fails the loaded data is kept.
+3. Runs `fetch-jobs --replace`, then the report, which writes the profile's
+   `output_files`.
+4. Sends each alert whose settings are all there, from the terminal or the saved
+   file: email, Telegram, then Google Sheets. Each is given the report's file
+   names, so `NEW_JOBS_CSV` and `ALL_MATCHES_CSV` never need setting by hand.
+   An alert with only some of its settings is skipped, and the summary says
+   which are missing.
+
+A failed fetch or report stops the run before any alert, since alerts from a
+stale or missing report would mislead. A failed alert does not stop the others.
+`run` ends with a line for each step, done, skipped or failed, and exits 1 when
+anything failed. It does not schedule itself: to run every day, point your
+system's scheduler at it, or use [GitHub Actions](#github-actions-automation).
+
+### Saving the alert settings
+
+`secrets` asks for the Gmail address, App Password and recipient, the Telegram
+bot token and chat ID, and the Google key file's path and spreadsheet ID. The
+App Password and the token do not show as you type, and a blank answer keeps the
+saved value, so you can add one alert at a time. It then runs the `--check` of
+each alert that has all its settings.
+
+The settings go in `secrets.env` beside your database: in `~/.sponsorscan` on
+the installed copy, or the repository folder for a clone, where `.gitignore`
+keeps it out of commits (`SPONSORSCAN_SECRETS` names another path). The file is
+readable by your account only (mode 600; on Windows, no access inherited from
+the folder). A variable set in the terminal wins over the file, so GitHub
+Actions secrets and one-off overrides behave as before. `doctor` reads the file
+too. `secrets --clear` deletes it, and `sponsorscan uninstall` deletes it even
+when it keeps the rest of your data.
 
 ## GitHub Actions automation
 
@@ -714,7 +766,7 @@ version without a working updater cannot stop the next one.
 |---|---|
 | `sponsorscan update` | check now |
 | `sponsorscan update --undo` | go back to `app.previous/` and skip the undone commit until a newer one lands |
-| `sponsorscan uninstall` | remove the folder and the PATH entry; your data moves to `~/sponsorscan-data` unless you choose to delete it |
+| `sponsorscan uninstall` | remove the folder and the PATH entry; your data moves to `~/sponsorscan-data` unless you choose to delete it, and the alert settings saved by `secrets` are deleted either way |
 | `SPONSORSCAN_NO_UPDATE=1` | never check |
 | `SPONSORSCAN_HOME` | install somewhere else (read by the installers) |
 | `SPONSORSCAN_SOURCE` | install a local checkout instead of downloading `main` (used by CI) |

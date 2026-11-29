@@ -1,0 +1,109 @@
+"""The alert settings file that `sponsorscan secrets` writes and `run` reads.
+
+It holds a Gmail App Password and a Telegram bot token, so it must be readable
+by its owner only, and a value set in the terminal must still win over it so
+GitHub Actions and one-off overrides keep working.
+"""
+import os
+import subprocess
+import sys
+
+import pytest
+
+import alert_settings
+
+
+def test_saved_values_read_back_as_typed(tmp_path):
+    path = tmp_path / "secrets.env"
+    values = {"GMAIL_ADDRESS": "me@gmail.com", "GMAIL_APP_PASSWORD": "abcd efgh ijkl mnop",
+              "TELEGRAM_CHAT_ID": "-1001234"}
+    alert_settings.save(values, path)
+    assert alert_settings.load(path) == values
+
+
+def test_a_missing_file_reads_as_nothing(tmp_path):
+    assert alert_settings.load(tmp_path / "secrets.env") == {}
+
+
+def test_a_terminal_variable_wins_over_the_file(tmp_path):
+    path = tmp_path / "secrets.env"
+    alert_settings.save({"TELEGRAM_BOT_TOKEN": "saved", "TELEGRAM_CHAT_ID": "1"}, path)
+    env = alert_settings.environment({"TELEGRAM_BOT_TOKEN": "typed", "PATH": "x"}, path)
+    assert env["TELEGRAM_BOT_TOKEN"] == "typed"
+    assert env["TELEGRAM_CHAT_ID"] == "1"
+    assert env["PATH"] == "x"
+
+
+def test_an_empty_terminal_variable_does_not_hide_a_saved_one(tmp_path):
+    # GitHub Actions passes a missing secret as an empty string.
+    path = tmp_path / "secrets.env"
+    alert_settings.save({"TELEGRAM_CHAT_ID": "1"}, path)
+    assert alert_settings.environment({"TELEGRAM_CHAT_ID": ""}, path)["TELEGRAM_CHAT_ID"] == "1"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permissions")
+def test_the_file_is_readable_by_its_owner_only(tmp_path):
+    path = tmp_path / "secrets.env"
+    alert_settings.save({"GMAIL_APP_PASSWORD": "x"}, path)
+    assert path.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows ACLs")
+def test_the_file_inherits_no_access_from_its_folder(tmp_path):
+    # On Windows a new file takes its folder's ACL, which can include other
+    # users; the saved file must carry only its own entry for the owner.
+    path = tmp_path / "secrets.env"
+    alert_settings.save({"GMAIL_APP_PASSWORD": "x"}, path)
+    acl = subprocess.run(["icacls", str(path)], capture_output=True, text=True).stdout
+    assert "(I)" not in acl
+    for group in ("Everyone", "BUILTIN\\Users", "Authenticated Users"):
+        assert group not in acl
+
+
+def test_each_alert_is_on_only_when_all_its_settings_are_there():
+    status = alert_settings.alerts({
+        "TELEGRAM_BOT_TOKEN": "t", "TELEGRAM_CHAT_ID": "1",
+        "GMAIL_ADDRESS": "me@gmail.com", "GMAIL_APP_PASSWORD": "p"})
+    assert status["telegram"] == ("on", [])
+    assert status["email"] == ("partial", ["NOTIFICATION_EMAIL"])
+    assert status["sheets"] == ("off", ["GOOGLE_SERVICE_ACCOUNT_JSON", "GOOGLE_SPREADSHEET_ID"])
+
+
+def test_asking_keeps_blank_answers_and_hides_the_secrets():
+    shown, hidden = [], []
+
+    def ask(prompt):
+        shown.append(prompt)
+        return "new@example.com" if "NOTIFICATION_EMAIL" in prompt else ""
+
+    def ask_hidden(prompt):
+        hidden.append(prompt)
+        return "fresh-token" if "TELEGRAM_BOT_TOKEN" in prompt else ""
+
+    values = alert_settings.ask_values(
+        {"GMAIL_APP_PASSWORD": "kept", "NOTIFICATION_EMAIL": "old@example.com"},
+        ask, ask_hidden)
+    assert values["GMAIL_APP_PASSWORD"] == "kept"
+    assert values["NOTIFICATION_EMAIL"] == "new@example.com"
+    assert values["TELEGRAM_BOT_TOKEN"] == "fresh-token"
+    assert "GMAIL_ADDRESS" not in values  # never set, left blank
+    # The password and the token are typed where nothing echoes them.
+    assert any("GMAIL_APP_PASSWORD" in p for p in hidden)
+    assert any("TELEGRAM_BOT_TOKEN" in p for p in hidden)
+    assert not any("GMAIL_APP_PASSWORD" in p or "TELEGRAM_BOT_TOKEN" in p for p in shown)
+
+
+def test_doctor_reads_the_saved_settings(tmp_path, monkeypatch):
+    # doctor's alert checks must see what `run` will use, not only the terminal.
+    from pathlib import Path
+    path = tmp_path / "secrets.env"
+    alert_settings.save({"TELEGRAM_BOT_TOKEN": "t"}, path)
+    for name in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("SPONSORSCAN_SECRETS", str(path))
+    repo = Path(__file__).resolve().parent.parent
+    result = subprocess.run(
+        [sys.executable, str(repo / "sponsorscan.py"), "doctor",
+         "--profile", str(repo / "profiles" / "opt_profile.example.json")],
+        capture_output=True, text=True, cwd=str(tmp_path))
+    assert "TELEGRAM_BOT_TOKEN is set but TELEGRAM_CHAT_ID is not" in result.stdout + result.stderr
