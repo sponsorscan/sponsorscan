@@ -323,6 +323,74 @@ def test_fetch_passes_the_workday_window(monkeypatch, tmp_path):
     assert seen == {"adobe/wd5/ext": 7}
 
 
+def _refusal(status=429):
+    r = requests.Response()
+    r.status_code = status
+    return requests.HTTPError(f"{status} Client Error", response=r)
+
+
+FOUR_WORKDAY_BOARDS = ("companies:\n  workday:\n"
+                       + "".join(f"    - {{slug: t{i}/wd1/s, name: T{i}}}\n" for i in range(4))
+                       + "  greenhouse:\n    - {slug: acme, name: Acme}\n")
+
+
+def _fetch_all(monkeypatch, tmp_path, workday):
+    """Run fetch-jobs over FOUR_WORKDAY_BOARDS; returns ({board: error}, fetched employers)."""
+    import argparse
+    import sqlite3
+    monkeypatch.setattr(ss, "DB_PATH", str(tmp_path / "t.db"))
+    monkeypatch.setattr(ss, "FETCHERS", {"workday": workday, "greenhouse": lambda slug: []})
+    companies = tmp_path / "companies.yaml"
+    companies.write_text(FOUR_WORKDAY_BOARDS, encoding="utf-8")
+    ss.cmd_fetch_jobs(argparse.Namespace(
+        companies=str(companies), replace=True, delay=0, workday_days=2))
+    con = sqlite3.connect(tmp_path / "t.db")
+    failures = dict(con.execute("SELECT board, error FROM fetch_failures"))
+    fetched = {row[0] for row in con.execute("SELECT * FROM fetched_companies")}
+    con.close()
+    return failures, fetched
+
+
+def test_fetch_skips_the_rest_of_workday_after_two_refusals_in_a_row(monkeypatch, tmp_path, capsys):
+    called = []
+
+    def refusing(slug, max_age_days):
+        called.append(slug)
+        raise _refusal()
+
+    failures, fetched = _fetch_all(monkeypatch, tmp_path, refusing)
+    assert called == ["t0/wd1/s", "t1/wd1/s"]
+    assert set(failures) == {f"workday/t{i}/wd1/s" for i in range(4)}
+    assert "skipped" in failures["workday/t3/wd1/s"].lower()
+    assert "acme" in fetched, "other providers still fetch"
+    assert "Workday refused" in capsys.readouterr().out
+
+
+def test_fetch_keeps_trying_workday_after_a_single_refusal(monkeypatch, tmp_path):
+    called = []
+
+    def refuses_t0_and_t2(slug, max_age_days):
+        called.append(slug)
+        if slug in ("t0/wd1/s", "t2/wd1/s"):
+            raise _refusal()
+        return []
+
+    failures, _ = _fetch_all(monkeypatch, tmp_path, refuses_t0_and_t2)
+    assert called == [f"t{i}/wd1/s" for i in range(4)], "a success in between resets the count"
+    assert set(failures) == {"workday/t0/wd1/s", "workday/t2/wd1/s"}
+
+
+def test_fetch_does_not_skip_workday_for_other_errors(monkeypatch, tmp_path):
+    called = []
+
+    def missing(slug, max_age_days):
+        called.append(slug)
+        raise _refusal(404)
+
+    _fetch_all(monkeypatch, tmp_path, missing)
+    assert called == [f"t{i}/wd1/s" for i in range(4)]
+
+
 def test_workday_job_listed_twice_is_fetched_once(monkeypatch):
     fake = _FakeWorkday(["Posted Today"] * 25)
     real_post = fake.post
