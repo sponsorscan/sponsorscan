@@ -703,8 +703,8 @@ def cmd_export_lca(args):
             "built": time.strftime("%Y-%m-%d")}
     pointer = out.with_name("lca.json")
     pointer.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-    print(f"Wrote {out} ({len(data) / 1e6:.1f} MB, {employers:,} employers, {held}) "
-          f"and {pointer}.\nPublish both:  gh release upload lca-latest {out} {pointer} "
+    print(f"Wrote {out.resolve()} ({len(data) / 1e6:.1f} MB, {employers:,} employers, {held}) "
+          f"and {pointer.resolve()}.\nPublish both:  gh release upload lca-latest {out} {pointer} "
           "--clobber")
 
 
@@ -1592,7 +1592,7 @@ def cmd_discover(args):
     con.close()
     total = sum(len(v) for v in merged.values())
     print(f"\n{len(by_display):,} employers matched to a live board. "
-          f"Added {added:,} new; {total:,} companies now in {args.out}.")
+          f"Added {added:,} new; {total:,} companies now in {os.path.abspath(args.out)}.")
     print("Next:  python sponsorscan.py fetch-jobs --replace")
 
 
@@ -1823,7 +1823,7 @@ def cmd_report(args):
                                 "lca_senior_wage_share", "lca_denied_withdrawn_rate"])
             w.writeheader()
             w.writerows(results)
-        print(f"Wrote {len(results)} rows to {args.out}")
+        print(f"Wrote {len(results)} rows to {os.path.abspath(args.out)}")
 
     print(f"\n{dropped} postings dropped on explicit disqualifiers "
           f"(citizenship, clearance, or no-sponsorship language).\n")
@@ -1849,7 +1849,7 @@ def cmd_setup(args):
 
     from profile_loader import load_profile
 
-    print(f"\nWrote {path}\n")
+    print(f"\nWrote {Path(path).resolve()}\n")
     print(onboarding.setup_guide(load_profile(path), path, windows=os.name == "nt"))
 
 

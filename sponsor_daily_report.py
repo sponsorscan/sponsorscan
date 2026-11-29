@@ -1545,9 +1545,11 @@ def main():
                (tracked_companies or set()) | companies_now)
 
     print(f"Wrote {len(results):,} jobs posted within the last {args.hours:g} hours "
-          f"to {args.out}")
-    print(f"Wrote {len(new_results):,} jobs new since the previous run to {args.new_out}")
-    print(f"Wrote {len(dropped):,} dropped jobs, each with its reason, to {args.dropped_out}")
+          f"to {Path(args.out).resolve()}")
+    print(f"Wrote {len(new_results):,} jobs new since the previous run to "
+          f"{Path(args.new_out).resolve()}")
+    print(f"Wrote {len(dropped):,} dropped jobs, each with its reason, to "
+          f"{Path(args.dropped_out).resolve()}")
     print(f"Posting cutoff (UTC): {posted_cutoff.isoformat()}")
     if not seen:
         print("No previous snapshot was found, so all current matches count as new.")

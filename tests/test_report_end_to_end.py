@@ -434,3 +434,15 @@ def test_unclear_location_is_kept_with_a_note(workspace):
     assert "location unclear" in rows["Stripe", "Software Engineer, New Grad"]["why_ranked"]
     assert "location unclear" not in rows["Stripe", "Data Engineer, New Grad"]["why_ranked"]
     assert "unclear location" in output
+
+
+def test_output_paths_are_printed_in_full(workspace):
+    result = subprocess.run(
+        [sys.executable, str(REPO / "sponsor_daily_report.py"),
+         "--db", str(workspace / "sponsorscan.db"),
+         "--out", "all.csv", "--new-out", "new.csv", "--state", "state.json",
+         "--hours", "48", "--min-score", "0"],
+        capture_output=True, text=True, cwd=str(workspace))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert str((workspace / "all.csv").resolve()) in result.stdout
+    assert str((workspace / "new.csv").resolve()) in result.stdout
