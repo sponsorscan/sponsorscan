@@ -1,0 +1,4 @@
+# Launchers and installers: POSIX shells need LF, and cmd misreads labels in
+# LF-only batch files.
+*.sh  text eol=lf
+*.cmd text eol=crlf

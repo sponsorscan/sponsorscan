@@ -26,6 +26,8 @@ and a GitHub Actions schedule.
 | `scripts/update_google_sheet.py` | Copies both CSVs into a Google Sheet. `--check` tests access |
 | `workflows/sponsorscan.example.yml` | GitHub Actions template; copy into `.github/workflows/` |
 | `docs/` | Human guides. `REFERENCE.md` documents every flag |
+| `install.sh`, `install.ps1` | One-line installers into `~/.sponsorscan`; see `docs/REFERENCE.md#installed-copy` |
+| `updater.py`, `installer/` | The installed copy's daily self-update and its `sponsorscan` command |
 
 Tests: `pip install -r requirements-dev.txt` then `python -m pytest tests -q`.
 `python selftest.py` runs the pipeline offline. Neither touches the network.
@@ -114,8 +116,11 @@ commands you run, and yours are not visible to theirs. Choose one of these:
 
 ### Stage 1: install and first report
 
-Follow `README.md`: create a virtual environment, `pip install -r
-requirements.txt`, then `load-lca --prebuilt --replace`, `fetch-jobs --replace`,
+Offer the one-line installer from `README.md` first: it needs nothing installed
+and ends with the dashboard open. Have the user run it in their own terminal,
+since it opens a browser. Use the source install (a virtual environment and
+`pip install -r requirements.txt`) for developers or networks that block the
+installer's downloads; then run `load-lca --prebuilt --replace`, `fetch-jobs --replace`,
 `report`. Citizens and permanent residents skip `load-lca`. `--prebuilt` loads
 the employer table published as this repository's `lca-latest` release in
 seconds. Only if that fails, or the user wants data straight from the DOL, use

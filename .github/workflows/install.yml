@@ -1,0 +1,88 @@
+name: Install
+
+# Runs the real installers against this checkout on all three systems, then the
+# installed command from another folder: help, doctor, a real update from main,
+# and undo. tests/ stays offline; this job is where the network is exercised.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      SPONSORSCAN_SOURCE: ${{ github.workspace }}
+      SPONSORSCAN_NO_START: "1"
+      GITHUB_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      # The runner context is not available in job-level env, and the path
+      # needs the system's own separator, so a step sets it for the rest.
+      - name: Choose the install folder
+        shell: pwsh
+        run: |
+          "SPONSORSCAN_HOME=$(Join-Path $env:RUNNER_TEMP 'sponsorscan-home')" >> $env:GITHUB_ENV
+
+      - name: Install (macOS and Linux)
+        if: runner.os != 'Windows'
+        run: sh install.sh
+
+      - name: Install (Windows PowerShell 5.1)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: .\install.ps1
+
+      - name: Use the command from another folder (macOS and Linux)
+        if: runner.os != 'Windows'
+        working-directory: ${{ runner.temp }}
+        run: |
+          cmd="$SPONSORSCAN_HOME/bin/sponsorscan"
+          commit() { cat "$SPONSORSCAN_HOME/app/.sponsorscan-commit"; }
+          "$cmd" --help
+          "$cmd" doctor > doctor.txt || true
+          cat doctor.txt
+          grep -Eq "OK +Company list" doctor.txt
+          test "$(commit)" = local
+          "$cmd" update
+          test "$(commit)" != local
+          "$cmd" --help
+          "$cmd" update --undo
+          test "$(commit)" = local
+          "$cmd" update | tee update.txt
+          grep -q "the version you undid" update.txt
+
+      - name: Use the command from another folder (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        working-directory: ${{ runner.temp }}
+        run: |
+          call "%SPONSORSCAN_HOME%\bin\sponsorscan.cmd" --help || exit /b 1
+          call "%SPONSORSCAN_HOME%\bin\sponsorscan.cmd" doctor > doctor.txt
+          type doctor.txt
+          findstr /r /c:"OK  *Company list" doctor.txt || exit /b 1
+          rem The commit file ends in LF only, which findstr /x does not match reliably.
+          set /p COMMIT=<"%SPONSORSCAN_HOME%\app\.sponsorscan-commit"
+          if not "%COMMIT%"=="local" exit /b 1
+          call "%SPONSORSCAN_HOME%\bin\sponsorscan.cmd" update || exit /b 1
+          set /p COMMIT=<"%SPONSORSCAN_HOME%\app\.sponsorscan-commit"
+          if "%COMMIT%"=="local" exit /b 1
+          call "%SPONSORSCAN_HOME%\bin\sponsorscan.cmd" --help || exit /b 1
+          call "%SPONSORSCAN_HOME%\bin\sponsorscan.cmd" update --undo || exit /b 1
+          set /p COMMIT=<"%SPONSORSCAN_HOME%\app\.sponsorscan-commit"
+          if not "%COMMIT%"=="local" exit /b 1
+          call "%SPONSORSCAN_HOME%\bin\sponsorscan.cmd" update > update.txt
+          type update.txt
+          findstr /c:"the version you undid" update.txt || exit /b 1

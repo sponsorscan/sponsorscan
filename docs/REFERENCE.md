@@ -656,6 +656,46 @@ python -m pytest tests -q
 Both commands work on Windows, macOS, and Linux while the virtual environment
 is active.
 
+## Installed copy
+
+The one-line installers in the README (`install.sh`, `install.ps1`) put
+everything in one folder, `~/.sponsorscan` (`%USERPROFILE%\.sponsorscan` on
+Windows):
+
+| Path | Holds |
+|---|---|
+| `bin/` | the `sponsorscan` command, on PATH; a private copy of uv; the updater's own copy |
+| `python/`, `.venv/`, `cache/` | Python 3.12 and the dependencies |
+| `app/` | the code of one commit of `main`, named in `app/.sponsorscan-commit` |
+| `app.previous/` | the code before the last update |
+| everything else | your data: `sponsorscan.db`, `profiles/`, the dashboard workspace, reports and state files |
+
+`sponsorscan` runs every command from that folder, so the database and reports
+land there whichever folder you start it from; commands print the full path of
+each file they write. A `companies.yaml` in the folder (yours, or written by
+`discover`) replaces the shipped list; without one, each update's list applies.
+
+**Updates.** Once a day, before a command runs, `sponsorscan` asks GitHub for
+`main`'s latest commit (5-second limit; offline, it runs the copy you have). A
+newer commit is downloaded into `app.next/`, its new dependencies installed, and
+then swapped in for `app/`. Any failure leaves the installed copy as it was. The
+updater runs from its own copy in `bin/`, refreshed after each update, so a
+version without a working updater cannot stop the next one.
+
+| Command or variable | Effect |
+|---|---|
+| `sponsorscan update` | check now |
+| `sponsorscan update --undo` | go back to `app.previous/` and skip the undone commit until a newer one lands |
+| `sponsorscan uninstall` | remove the folder and the PATH entry; your data moves to `~/sponsorscan-data` unless you choose to delete it |
+| `SPONSORSCAN_NO_UPDATE=1` | never check |
+| `SPONSORSCAN_HOME` | install somewhere else (read by the installers) |
+| `SPONSORSCAN_SOURCE` | install a local checkout instead of downloading `main` (used by CI) |
+| `SPONSORSCAN_NO_START=1` | finish installing without opening the dashboard |
+
+Running the installer again on an installed copy updates it. Scheduled runs
+from GitHub Actions do not use any of this; they keep working as described in
+[GitHub Actions automation](#github-actions-automation).
+
 ## Caveats, read these
 
 **The network code was originally written in a sandbox where dol.gov and the ATS
