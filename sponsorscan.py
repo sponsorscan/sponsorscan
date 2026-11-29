@@ -960,8 +960,27 @@ def fetch_eightfold(slug):
 WORKDAY_MAX_AGE_DAYS = 2  # "Posted 2 Days Ago" can still be inside a 48-hour report
 WORKDAY_PAGE = 20          # the API rejects anything larger
 WORKDAY_DETAIL_DELAY = 0.1  # per request, per worker
-WORKDAY_WORKERS = 4
+# Workday answers bursts with HTTP 429. Since mid-November 2026 it does so far
+# more often, and one refused page used to fail the whole board. So two workers
+# instead of four, and a refused request waits and tries again: as long as a
+# Retry-After header asks, up to WORKDAY_MAX_WAIT, or else the next step of
+# WORKDAY_BACKOFF. A board that refuses every try still fails, in about 35s.
+WORKDAY_WORKERS = 2
+WORKDAY_BACKOFF = (5, 10, 20)
+WORKDAY_MAX_WAIT = 60
 _WORKDAY_AGE = re.compile(r"posted\s+(today|yesterday|(\d+)\+?\s+days?\s+ago)", re.I)
+
+
+def _workday_json(send):
+    """The JSON from send(), once Workday stops answering 429 or the backoff runs out."""
+    for wait in (*WORKDAY_BACKOFF, None):
+        r = send()
+        if r.status_code != 429 or wait is None:
+            r.raise_for_status()
+            return r.json()
+        asked = r.headers.get("Retry-After", "").strip()
+        # Retry-After may also be a date; the backoff step stands in for it.
+        time.sleep(min(int(asked), WORKDAY_MAX_WAIT) if asked.isdigit() else wait)
 
 
 def workday_age_days(posted_on):
@@ -994,16 +1013,16 @@ def fetch_workday(slug, max_age_days=WORKDAY_MAX_AGE_DAYS):
     headers = {**UA, "Accept": "application/json"}
 
     def list_page(offset):
-        r = requests.post(f"{api}/jobs", headers=headers, timeout=25, json={
+        page = _workday_json(lambda: requests.post(f"{api}/jobs", headers=headers, timeout=25, json={
             "appliedFacets": facets, "limit": WORKDAY_PAGE, "offset": offset,
-            "searchText": ""})
-        r.raise_for_status()
+            "searchText": ""}))
         time.sleep(WORKDAY_DETAIL_DELAY)
-        return r.json()
+        return page
 
     def detail(path):
         try:
-            return _get_json(f"{api}{path}").get("jobPostingInfo") or {}
+            return _workday_json(lambda: requests.get(
+                f"{api}{path}", headers=UA, timeout=25)).get("jobPostingInfo") or {}
         except (requests.RequestException, ValueError) as exc:
             return exc
         finally:

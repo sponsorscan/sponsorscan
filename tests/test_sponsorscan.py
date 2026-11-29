@@ -357,6 +357,87 @@ def test_workday_board_fails_when_a_list_page_fails(monkeypatch):
         ss.fetch_workday("acme/wd5/Ext", max_age_days=3)
 
 
+@pytest.fixture
+def slept(monkeypatch):
+    """The waits fetch_workday asked for, without waiting."""
+    waits = []
+    monkeypatch.setattr(ss.time, "sleep", lambda seconds: waits.append(seconds) if seconds else None)
+    return waits
+
+
+def _too_many(fake, retry_after=None):
+    r = fake._response({}, status=429)
+    if retry_after is not None:
+        r.headers["Retry-After"] = str(retry_after)
+    return r
+
+
+def test_workday_waits_out_a_rate_limit_on_a_list_page(monkeypatch, slept):
+    fake = _FakeWorkday(["Posted Today"] * 45)
+    real_post, refusals = fake.post, {"left": 2}
+
+    def busy_post(url, json=None, **kwargs):
+        if json["offset"] == 20 and refusals["left"]:
+            refusals["left"] -= 1
+            return _too_many(fake)
+        return real_post(url, json=json, **kwargs)
+
+    fake.post = busy_post
+    _install(monkeypatch, fake)
+    assert len(ss.fetch_workday("acme/wd5/Ext", max_age_days=3)) == 45
+    assert slept == list(ss.WORKDAY_BACKOFF[:2])
+
+
+def test_workday_waits_out_a_rate_limit_on_a_detail(monkeypatch, slept):
+    fake = _FakeWorkday(["Posted Today"] * 2)
+    real_get, refusals = fake.get, {"left": 1}
+
+    def busy_get(url, **kwargs):
+        if url.endswith("_R1") and refusals["left"]:
+            refusals["left"] -= 1
+            return _too_many(fake)
+        return real_get(url, **kwargs)
+
+    fake.get = busy_get
+    _install(monkeypatch, fake)
+    keys = {j["job_key"] for j in ss.fetch_workday("acme/wd5/Ext", max_age_days=3)}
+    assert keys == {"workday:acme/wd5/Ext:R0", "workday:acme/wd5/Ext:R1"}
+
+
+@pytest.mark.parametrize("header, wait", [("7", 7), ("3600", ss.WORKDAY_MAX_WAIT),
+                                          ("Fri, 27 Nov 2026 10:00:00 GMT", ss.WORKDAY_BACKOFF[0])])
+def test_workday_waits_as_long_as_the_server_asks_within_a_cap(monkeypatch, slept, header, wait):
+    fake = _FakeWorkday(["Posted Today"])
+    real_post, refusals = fake.post, {"left": 1}
+
+    def busy_post(url, json=None, **kwargs):
+        if refusals["left"]:
+            refusals["left"] -= 1
+            return _too_many(fake, retry_after=header)
+        return real_post(url, json=json, **kwargs)
+
+    fake.post = busy_post
+    _install(monkeypatch, fake)
+    ss.fetch_workday("acme/wd5/Ext", max_age_days=3)
+    assert slept == [wait]
+
+
+def test_workday_board_fails_when_it_keeps_refusing(monkeypatch, slept):
+    fake = _FakeWorkday(["Posted Today"])
+    calls = []
+
+    def refusing_post(url, json=None, **kwargs):
+        calls.append(json["offset"])
+        return _too_many(fake)
+
+    fake.post = refusing_post
+    _install(monkeypatch, fake)
+    with pytest.raises(requests.HTTPError, match="429"):
+        ss.fetch_workday("acme/wd5/Ext", max_age_days=3)
+    assert len(calls) == len(ss.WORKDAY_BACKOFF) + 1
+    assert slept == list(ss.WORKDAY_BACKOFF)
+
+
 # --------------------------------------------------------- senior titles
 
 @pytest.mark.parametrize("title, senior", [
