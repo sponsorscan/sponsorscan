@@ -1081,7 +1081,9 @@ def fetch_workday(slug, max_age_days=WORKDAY_MAX_AGE_DAYS):
     # One bad detail is skipped; all of them failing means the board is down,
     # and fetch-jobs must record that rather than an empty board.
     if recent and not out:
-        raise last_error
+        # Every detail failed, so last_error is set; the fallback only keeps a
+        # future change from raising None here.
+        raise last_error or RuntimeError("no posting's details could be read")
     return out
 
 

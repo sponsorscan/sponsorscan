@@ -626,13 +626,13 @@ class Dashboard:
                     try:
                         result[name] = con.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
                     except sqlite3.OperationalError:
-                        pass
+                        pass  # a database from before this table existed: keep the default 0
                 try:
                     result["last_fetched"], result["companies"] = con.execute(
                         "SELECT MAX(fetched_at), COUNT(DISTINCT company_norm) "
                         "FROM fetched_companies").fetchone()
                 except sqlite3.OperationalError:
-                    pass
+                    pass  # no fetch recorded yet: keep the defaults
                 try:
                     # Boards are stored as "workday/cisco/wd5/site"; the second
                     # part names the company, which is what the user recognizes.
@@ -640,7 +640,7 @@ class Dashboard:
                         (board.split("/") + [board])[1] for (board,) in
                         con.execute("SELECT board FROM fetch_failures LIMIT 50")})
                 except sqlite3.OperationalError:
-                    pass
+                    pass  # a database from before failures were recorded: list none
         except sqlite3.Error:
             result["error"] = "The job database could not be read. Check the database path."
         return result
