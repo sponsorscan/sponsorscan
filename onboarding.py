@@ -650,10 +650,10 @@ def setup_sections(profile, profile_path, windows=False, db_path=None) -> list[d
          "steps": [
              {"title": "Create your bot", "link": "https://t.me/BotFather", "notes": [
                  "In Telegram, open @BotFather (it has a blue verified mark) and send /newbot.",
-                 "Choose a display name, then a username that ends in bot, such as "
-                 "yourname_sponsorscan_bot.",
-                 "BotFather replies with a token like 123456789:AAH... It is the bot's "
-                 "password: never paste it into a chat, an issue or a commit."]},
+                 ("Choose a display name, then a username that ends in bot, such as "
+                  "yourname_sponsorscan_bot."),
+                 ("BotFather replies with a token like 123456789:AAH... It is the bot's "
+                  "password: never paste it into a chat, an issue or a commit.")]},
              {"title": "Say hello to your bot", "notes": [
                  "Open the t.me link BotFather gave you and press Start. A bot cannot "
                  "message you first."]},
@@ -674,33 +674,33 @@ def setup_sections(profile, profile_path, windows=False, db_path=None) -> list[d
         {"id": "email", "title": "Email alerts", "guide": "docs/EMAIL_SETUP.md",
          "summary": "New matches in your inbox, sent from your own Gmail account.",
          "intro": [
-             "Gmail does not accept your normal password from a script. It needs an App "
-             "Password: a separate 16-letter password that only SponsorScan uses.",
-             "Before you start: open each link in a browser signed in to the Gmail account "
-             "that will SEND the alerts. Your profile picture at the top right of each page "
-             "shows which account is active; click it to switch."],
+             ("Gmail does not accept your normal password from a script. It needs an App "
+              "Password: a separate 16-letter password that only SponsorScan uses."),
+             ("Before you start: open each link in a browser signed in to the Gmail account "
+              "that will SEND the alerts. Your profile picture at the top right of each page "
+              "shows which account is active; click it to switch.")],
          "steps": [
              {"title": "Turn on 2-Step Verification",
               "link": "https://myaccount.google.com/signinoptions/twosv", "notes": [
                   "Google may ask for your password first.",
                   'If the page says "2-Step Verification is on", go to the next step.',
-                  'Otherwise click "Turn on 2-Step Verification" and follow the prompts. '
-                  "Google asks for a phone number and texts it a code."]},
+                  ('Otherwise click "Turn on 2-Step Verification" and follow the prompts. '
+                   "Google asks for a phone number and texts it a code.")]},
              {"title": "Create the App Password",
               "link": "https://myaccount.google.com/apppasswords", "notes": [
                   'In the "App name" box, type SponsorScan and click Create.',
-                  'A box titled "Generated app password" shows 16 letters in four groups, '
-                  "like: abcd efgh ijkl mnop",
-                  "Copy them now. Google never shows them again. If you lose them, delete "
-                  "this one on the same page and create another. Then click Done.",
-                  'Seeing "The setting you are looking for is not available"? 2-Step '
-                  "Verification is still off, or this is a work or school account. Use a "
-                  "personal Gmail account."]},
+                  ('A box titled "Generated app password" shows 16 letters in four groups, '
+                   "like: abcd efgh ijkl mnop"),
+                  ("Copy them now. Google never shows them again. If you lose them, delete "
+                   "this one on the same page and create another. Then click Done."),
+                  ('Seeing "The setting you are looking for is not available"? 2-Step '
+                   "Verification is still off, or this is a work or school account. Use a "
+                   "personal Gmail account.")]},
              {"title": "Test the login", "notes": [
-                 "Paste the App Password when it is asked for; the spaces do not matter. It "
-                 "stays out of your command history, and nothing is sent yet.",
-                 '"Check passed. Nothing was sent." means it worked. Use your real addresses '
-                 "in place of the examples."],
+                 ("Paste the App Password when it is asked for; the spaces do not matter. It "
+                  "stays out of your command history, and nothing is sent yet."),
+                 ('"Check passed. Nothing was sent." means it worked. Use your real addresses '
+                  "in place of the examples.")],
               "commands": [*_shell_lines([
                   ("GMAIL_ADDRESS", "you@gmail.com"),
                   ("GMAIL_APP_PASSWORD", None),
@@ -713,12 +713,12 @@ def setup_sections(profile, profile_path, windows=False, db_path=None) -> list[d
         {"id": "sheets", "title": "Google Sheet", "guide": "docs/GOOGLE_SHEETS_SETUP.md",
          "summary": "Every match copied into a spreadsheet you can sort and share.",
          "intro": [
-             "SponsorScan writes to the sheet as a service account: a robot Google account "
-             "you create, then share the sheet with. It is free; no billing account or "
-             "credit card is needed.",
-             "Before you start: use a personal Google account. Work and school accounts "
-             "often block the key download. Your profile picture at the top right of each "
-             "page shows which account is active; click it to switch."],
+             ("SponsorScan writes to the sheet as a service account: a robot Google account "
+              "you create, then share the sheet with. It is free; no billing account or "
+              "credit card is needed."),
+             ("Before you start: use a personal Google account. Work and school accounts "
+              "often block the key download. Your profile picture at the top right of each "
+              "page shows which account is active; click it to switch.")],
          "steps": [
              {"title": "Install the Google client libraries",
               "notes": ["Run this in your SponsorScan terminal."],
@@ -727,40 +727,40 @@ def setup_sections(profile, profile_path, windows=False, db_path=None) -> list[d
               "link": "https://console.cloud.google.com/projectcreate", "notes": [
                   'First visit only: tick the Terms of Service box and click "Agree and continue".',
                   '"Project name": type SponsorScan. Leave "Location" as it is.',
-                  "Click Create and wait about 30 seconds. The bell icon at the top right "
-                  "shows when it is ready."]},
+                  ("Click Create and wait about 30 seconds. The bell icon at the top right "
+                   "shows when it is ready.")]},
              {"title": "Turn on the Google Sheets API",
               "link": "https://console.cloud.google.com/apis/library/sheets.googleapis.com",
               "notes": [
-                  'Top left, next to "Google Cloud", the project picker must say SponsorScan. '
-                  "If not, click it and choose SponsorScan.",
-                  'Click the blue Enable button. It worked when the page shows "API Enabled" '
-                  "or a Manage button instead."]},
+                  ('Top left, next to "Google Cloud", the project picker must say SponsorScan. '
+                   "If not, click it and choose SponsorScan."),
+                  ('Click the blue Enable button. It worked when the page shows "API Enabled" '
+                   "or a Manage button instead.")]},
              {"title": "Create the service account",
               "link": "https://console.cloud.google.com/iam-admin/serviceaccounts", "notes": [
                   "Check the project picker says SponsorScan again.",
                   'Click "+ Create service account" near the top.',
                   '"Service account name": type sponsorscan. The ID fills in by itself.',
-                  'Click "Create and continue", then Continue on the "Permissions (optional)" '
-                  "step, then Done. No role is needed.",
+                  ('Click "Create and continue", then Continue on the "Permissions (optional)" '
+                   "step, then Done. No role is needed."),
                   "Back at the list, the new row's Email column ends in .iam.gserviceaccount.com."]},
              {"title": "Download its key", "notes": [
                  "In that list, click the service account's email address, then the Keys tab.",
-                 'Click "Add key", then "Create new key". Leave JSON selected and click '
-                 "Create. A .json file lands in your Downloads folder.",
-                 'Seeing "Service account key creation is disabled"? Your organization blocks '
-                 "keys. Start again with a personal account.",
-                 "Move the key file you just downloaded into the repository root as "
-                 "service-account.json.",
+                 ('Click "Add key", then "Create new key". Leave JSON selected and click '
+                  "Create. A .json file lands in your Downloads folder."),
+                 ('Seeing "Service account key creation is disabled"? Your organization blocks '
+                  "keys. Start again with a personal account."),
+                 ("Move the key file you just downloaded into the repository root as "
+                  "service-account.json."),
                  "Git ignores that name. Never commit, share or paste its contents."]},
              {"title": "Create the spreadsheet", "link": "https://sheets.new", "notes": [
-                 'A blank "Untitled spreadsheet" opens. Click that title at the top left to '
-                 "rename it, for example SponsorScan Jobs.",
-                 "Copy the whole URL from the address bar. It looks like "
-                 "https://docs.google.com/spreadsheets/d/1AbC.../edit"]},
+                 ('A blank "Untitled spreadsheet" opens. Click that title at the top left to '
+                  "rename it, for example SponsorScan Jobs."),
+                 ("Copy the whole URL from the address bar. It looks like "
+                  "https://docs.google.com/spreadsheets/d/1AbC.../edit")]},
              {"title": "Share it with the service account", "notes": [
-                 "Print the service account's address with the command below. It reads only "
-                 "that one field of the key.",
+                 ("Print the service account's address with the command below. It reads only "
+                  "that one field of the key."),
                  'In the spreadsheet, click Share and paste the address into "Add people, groups".',
                  "The role beside it must say Editor, not Viewer.",
                  'Untick "Notify people"; the address has no inbox. Then click Share.'],
@@ -788,10 +788,10 @@ def setup_sections(profile, profile_path, windows=False, db_path=None) -> list[d
                    "whichever alerts you set up."],
          "steps": [
              {"title": "Use a private repository", "link": "https://github.com/new", "notes": [
-                 "The schedule reads your profile from the repository, and it holds your "
-                 "name, skills and locations. Run it from a private repository you own.",
-                 "A fork of a public repository cannot be made private, so create a new "
-                 "private repository and push your copy to it."]},
+                 ("The schedule reads your profile from the repository, and it holds your "
+                  "name, skills and locations. Run it from a private repository you own."),
+                 ("A fork of a public repository cannot be made private, so create a new "
+                  "private repository and push your copy to it.")]},
              {"title": "Add the workflow", "commands": copy_workflow},
              {"title": "Point it at your profile", "notes": [
                  "In .github/workflows/sponsorscan.yml, set these lines in the env: block."],

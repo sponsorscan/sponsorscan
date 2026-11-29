@@ -388,27 +388,27 @@ def iter_experience_requirements(text):
 
 DISQUALIFIERS = [
     # Explicitly refuses candidates who need sponsorship now OR later.
-    r"\b(?:cannot|can't|will not|won't|unable to|do not|does not|not able to)\b"
-    r"[^.\n]{0,100}\b(?:sponsor|provide sponsorship)\b[^.\n]{0,100}"
-    r"\b(?:now\s*(?:or|and)\s*(?:in the )?future|currently\s*(?:or|and)\s*(?:in the )?future)\b",
-    r"\b(?:no|without)\b[^.\n]{0,80}\b(?:current or future|now or future)\b"
-    r"[^.\n]{0,80}\b(?:visa|immigration|employment)\s+sponsorship\b",
-    r"\b(?:must|need to)\b[^.\n]{0,80}\b(?:not require|never require)\b"
-    r"[^.\n]{0,80}\bsponsorship\b",
-    r"\bcandidates?\s+(?:requiring|who require)\b[^.\n]{0,80}"
-    r"\b(?:now or in the future|current or future)\b[^.\n]{0,80}"
-    r"\b(?:are not eligible|will not be considered)\b",
+    (r"\b(?:cannot|can't|will not|won't|unable to|do not|does not|not able to)\b"
+     r"[^.\n]{0,100}\b(?:sponsor|provide sponsorship)\b[^.\n]{0,100}"
+     r"\b(?:now\s*(?:or|and)\s*(?:in the )?future|currently\s*(?:or|and)\s*(?:in the )?future)\b"),
+    (r"\b(?:no|without)\b[^.\n]{0,80}\b(?:current or future|now or future)\b"
+     r"[^.\n]{0,80}\b(?:visa|immigration|employment)\s+sponsorship\b"),
+    (r"\b(?:must|need to)\b[^.\n]{0,80}\b(?:not require|never require)\b"
+     r"[^.\n]{0,80}\bsponsorship\b"),
+    (r"\bcandidates?\s+(?:requiring|who require)\b[^.\n]{0,80}"
+     r"\b(?:now or in the future|current or future)\b[^.\n]{0,80}"
+     r"\b(?:are not eligible|will not be considered)\b"),
 
     # Explicitly excludes OPT/CPT or temporary employment authorization.
-    r"\b(?:opt|stem opt|cpt)\b[^.\n]{0,80}"
-    r"\b(?:not accepted|not eligible|not supported|will not be considered)\b",
-    r"\b(?:not accepting|cannot employ|unable to employ)\b[^.\n]{0,80}"
-    r"\b(?:opt|stem opt|cpt)\b",
+    (r"\b(?:opt|stem opt|cpt)\b[^.\n]{0,80}"
+     r"\b(?:not accepted|not eligible|not supported|will not be considered)\b"),
+    (r"\b(?:not accepting|cannot employ|unable to employ)\b[^.\n]{0,80}"
+     r"\b(?:opt|stem opt|cpt)\b"),
 
     # Requires permanent or unrestricted work authorization.
     r"\b(?:permanent|unrestricted)\s+(?:u\.?\s?s\.?\s+)?work authorization\b",
-    r"\bauthorized to work\b[^.\n]{0,100}\bwithout\b[^.\n]{0,60}"
-    r"\b(?:current or future|now or future)\b[^.\n]{0,60}\bsponsorship\b",
+    (r"\bauthorized to work\b[^.\n]{0,100}\bwithout\b[^.\n]{0,60}"
+     r"\b(?:current or future|now or future)\b[^.\n]{0,60}\bsponsorship\b"),
     r"\bmust be\b[^.\n]{0,80}\b(?:permanent resident|green card holder)\b",
 
     # Citizenship and regulated-access restrictions.

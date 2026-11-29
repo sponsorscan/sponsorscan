@@ -927,7 +927,6 @@ def _export(monkeypatch, tmp_path):
 
 
 def test_export_and_prebuilt_load_round_trip(monkeypatch, tmp_path):
-    import json
     _, pointer = _export(monkeypatch, tmp_path)
     meta = json.loads(pointer.read_text(encoding="utf-8"))
     assert meta["file"] == "lca.ndjson.gz" and len(meta["sha256"]) == 64

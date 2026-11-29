@@ -948,9 +948,9 @@ def test_plural_forms_are_unchanged(con, tmp_path):
 # ================================================== skill vocabulary guidance
 
 def test_known_skill_names_come_from_the_scorer():
-    import sponsor_daily_report
+    from sponsor_daily_report import SKILL_PATTERNS
     names = known_skill_names()
-    assert set(names) == set(sponsor_daily_report.SKILL_PATTERNS)
+    assert set(names) == set(SKILL_PATTERNS)
     assert "Python" in names
 
 

@@ -61,9 +61,11 @@ assert lv["benchling"][0] == 4, "benchling filed all at level I"
 print("PASS  prevailing wage levels captured per employer")
 
 # the old name blacklist dropped Palantir and kept TCS; it is gone now
-import sponsorscan as _ss
-assert not hasattr(_ss, "STAFFING_RE"), "name-based blacklist must not come back"
-assert "consultanc" not in open("sponsorscan.py").read(), "no name blacklist"
+import sponsorscan as ss
+assert not hasattr(ss, "STAFFING_RE"), "name-based blacklist must not come back"
+with open("sponsorscan.py", encoding="utf-8") as fh:
+    source = fh.read()
+assert "consultanc" not in source, "no name blacklist"
 print("PASS  no name-based employer exclusion remains")
 
 # --- synthetic postings (stands in for fetch-jobs) --------------------------
@@ -81,7 +83,7 @@ JOBS = [
     ("Databricks",        "Associate Engineer",           "Austin, TX",        "Texas office."),
 ]
 sys.path.insert(0, ".")
-from sponsorscan import norm_employer  # noqa: E402
+norm_employer = ss.norm_employer
 
 con.executemany(
     "INSERT OR REPLACE INTO jobs (job_key, source, company, company_norm, title, "
@@ -129,7 +131,6 @@ assert any(r["location"] == "Austin, TX" for r in res3), "default should be nati
 print("PASS  default report is nationwide")
 
 # --- slug generation + discover, with the network probe stubbed --------------
-import sponsorscan as ss  # noqa: E402
 
 assert ss.slug_candidates("DATABRICKS, INC.") == ["databricks"]
 assert "paloaltonetworks" in ss.slug_candidates("Palo Alto Networks, Inc.")
@@ -170,9 +171,12 @@ assert "plaid" not in slugs.get("greenhouse", set()), "0 certified must not qual
 print("PASS  discover probes candidates and writes only confirmed boards")
 
 # second run should hit the cache and add nothing new
-before = open("test_companies.yaml").read()
+with open("test_companies.yaml", encoding="utf-8") as fh:
+    before = fh.read()
 ss.cmd_discover(A())
-assert open("test_companies.yaml").read() == before, "re-run should be idempotent"
+with open("test_companies.yaml", encoding="utf-8") as fh:
+    after = fh.read()
+assert after == before, "re-run should be idempotent"
 print("PASS  discover is idempotent and caches probe results")
 
 # discover cannot probe Workday, so hand-added entries must survive a re-run
