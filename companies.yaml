@@ -41,6 +41,146 @@ companies:
     - {slug: nuro, name: Nuro, domain: nuro.ai}
     - {slug: attentive, name: Attentive Mobile, domain: attentive.com}
     - {slug: vercel, name: Vercel, domain: vercel.com}
+    - {slug: waymo, name: Waymo, domain: waymo.com}
+    - {slug: pinterest, name: Pinterest, domain: pinterest.com}
+    - {slug: roblox, name: Roblox, domain: roblox.com}
+    - {slug: socialfinance, name: SoFi, lca_name: "Social Finance, LLC", domain: sofi.com}
+    - {slug: hubspotjobs, name: HubSpot, domain: hubspot.com}
+    - {slug: zscaler, name: Zscaler, domain: zscaler.com}
+    - {slug: asm, name: ASM, domain: asm.com}
+    - {slug: samsungsemiconductor, name: Samsung Semiconductor, lca_name: "Samsung Semiconductor, Inc.", domain: samsung.com}
+    - {slug: coinbase, name: Coinbase, domain: coinbase.com}
+    - {slug: block, name: Block, domain: block.xyz}
+    - {slug: mongodb, name: MongoDB, domain: mongodb.com}
+    - {slug: okta, name: Okta, domain: okta.com}
+    - {slug: rubrik, name: Rubrik, domain: rubrik.com}
+    - {slug: peopletech, name: People Tech, domain: peopletech.com}
+    - {slug: duolingo, name: Duolingo, domain: duolingo.com}
+    - {slug: twilio, name: Twilio, domain: twilio.com}
+    - {slug: lyft, name: Lyft, domain: lyft.com}
+    - {slug: westernunion, name: Western Union, domain: westernunion.com}
+    - {slug: reddit, name: Reddit, domain: redditinc.com}
+    - {slug: datadog, name: Datadog, domain: datadoghq.com}
+    - {slug: coreweave, name: CoreWeave, domain: coreweave.com}
+    - {slug: alixpartners, name: AlixPartners, domain: alixpartners.com}
+    - {slug: scaleai, name: Scale AI, domain: scale.com}
+    - {slug: riotgames, name: Riot Games, domain: riotgames.com}
+    - {slug: purestorage, name: Everpure}
+    - {slug: asteralabs, name: Astera Labs, domain: asteralabs.com}
+    - {slug: figma, name: Figma, domain: figma.com}
+    - {slug: affirm, name: Affirm, domain: affirm.com}
+    - {slug: natera, name: Natera, domain: natera.com}
+    - {slug: torcrobotics, name: Torc Robotics, domain: torc.ai}
+    - {slug: janestreet, name: Jane Street, domain: janestreet.com}
+    - {slug: coupang, name: Coupang, domain: coupang.com}
+    - {slug: verkada, name: Verkada, domain: verkada.com}
+    - {slug: qualtrics, name: Qualtrics, domain: qualtrics.com}
+    - {slug: roku, name: Roku, domain: roku.com}
+    - {slug: xai, name: xAI, lca_name: X.AI LLC, domain: x.ai}
+    - {slug: moloco, name: Moloco, domain: moloco.com}
+    - {slug: uberfreight, name: Uber Freight, domain: uberfreight.com}
+    - {slug: tenstorrent, name: Tenstorrent, domain: tenstorrent.com}
+    - {slug: gusto, name: Gusto, domain: gusto.com}
+    - {slug: klaviyo, name: Klaviyo, domain: klaviyo.com}
+    - {slug: intersystems, name: InterSystems, domain: intersystems.com}
+    - {slug: towerresearchcapital, name: Tower Research Capital, domain: tower-research.com}
+    - {slug: asana, name: Asana, domain: asana.com}
+    - {slug: redwoodmaterials, name: Redwood Materials, domain: redwoodmaterials.com}
+    - {slug: agilityrobotics, name: Agility Robotics, domain: agilityrobotics.com}
+    - {slug: dropbox, name: Dropbox, domain: dropbox.com}
+    - {slug: commvault, name: Commvault, domain: commvault.com}
+    - {slug: akunacapital, name: Akuna Capital, domain: akunacapital.com}
+    - {slug: kaseya, name: Kaseya, domain: kaseya.com}
+    - {slug: sigmacomputing, name: Sigma Computing, domain: sigmacomputing.com}
+    - {slug: genscript, name: GenScript, domain: genscript.com}
+    - {slug: zuora, name: Zuora, domain: zuora.com}
+    - {slug: harbingermotors, name: Harbinger Motors, domain: harbingermotors.com}
+    - {slug: upgrade, name: Upgrade, domain: upgrade.com}
+    - {slug: zoominfo, name: ZoomInfo, domain: zoominfo.com}
+    - {slug: otterai, name: Otter.ai, domain: otter.ai}
+    - {slug: anaplan, name: Anaplan, domain: anaplan.com}
+    - {slug: conga, name: Conga, domain: conga.com}
+    - {slug: cannondesign, name: CannonDesign, domain: cannondesign.com}
+    - {slug: imc, name: IMC, domain: imc.com}
+    - {slug: ripple, name: Ripple, domain: ripple.com}
+    - {slug: crunchyroll, name: Crunchyroll, domain: crunchyroll.com}
+    - {slug: toast, name: Toast, domain: toasttab.com}
+    - {slug: smartsheet, name: Smartsheet, domain: smartsheet.com}
+    - {slug: applovin, name: AppLovin, domain: applovin.com}
+    - {slug: flexport, name: Flexport, domain: flexport.com}
+    - {slug: avride, name: Avride, domain: avride.ai}
+    - {slug: nextdoor, name: Nextdoor, domain: nextdoor.com}
+    - {slug: revolutionmedicines, name: Revolution Medicines, domain: revmed.com}
+    - {slug: cargurus, name: CarGurus, domain: cargurus.com}
+    - {slug: isn, name: ISN Software, domain: isnetworld.com}
+    - {slug: appian, name: Appian, domain: appian.com}
+    - {slug: ensono, name: Ensono, domain: ensono.com}
+    - {slug: ixllearning, name: IXL Learning, domain: ixl.com}
+    - {slug: etchedai, name: Etched, domain: etched.ai}
+    - {slug: clearviewhealthcarepartners, name: ClearView Healthcare Partners}
+    - {slug: discord, name: Discord, domain: discord.com}
+    - {slug: lilasciences, name: Lila Sciences, domain: lila.ai}
+    - {slug: gallup, name: Gallup, domain: gallup.com}
+    - {slug: netskope, name: Netskope, domain: netskope.com}
+    - {slug: kikoff, name: Kikoff, domain: kikoff.com}
+    - {slug: lightmatter, name: Lightmatter, domain: lightmatter.com}
+    - {slug: workato, name: Workato, domain: workato.com}
+    - {slug: sonatus, name: Sonatus, domain: sonatus.com}
+    - {slug: weee, name: "Weee!", domain: sayweee.com}
+    - {slug: zetaglobal, name: Zeta Global, domain: zetaglobal.com}
+    - {slug: brex, name: Brex, domain: brex.com}
+    - {slug: neuralink, name: Neuralink, domain: neuralink.com}
+    - {slug: vianttechnology, name: Viant Technology, domain: viantinc.com}
+    - {slug: carvana, name: Carvana, domain: carvana.com}
+    - {slug: healthverity, name: HealthVerity, domain: healthverity.com}
+    - {slug: boomilp, name: Boomi, domain: boomi.com}
+    - {slug: 8451, name: 84.51, domain: 8451.com}
+    - {slug: apptronik, name: Apptronik, domain: apptronik.com}
+    - {slug: figureai, name: Figure AI, domain: figure.ai}
+    - {slug: psiquantum, name: PsiQuantum, domain: psiquantum.com}
+    - {slug: sambanovasystems, name: SambaNova, domain: sambanova.ai}
+    - {slug: turing, name: Turing, domain: turing.com}
+    - {slug: upwork, name: Upwork, domain: upwork.com}
+    - {slug: worldquant, name: WorldQuant, domain: worldquant.com}
+    - {slug: coherehealth, name: Cohere Health, lca_name: "Cohere Health, Inc.", domain: coherehealth.com}
+    - {slug: epicgames, name: Epic Games, domain: epicgames.com}
+    - {slug: formlabs, name: Formlabs, domain: formlabs.com}
+    - {slug: simpsongumpertzheger, name: "Simpson Gumpertz & Heger", domain: sgh.com}
+    - {slug: lendingtree, name: LendingTree, domain: lendingtree.com}
+    - {slug: amperesand, name: Amperesand, domain: amperesand.io}
+    - {slug: braze, name: Braze, domain: braze.com}
+    - {slug: chargepoint, name: ChargePoint, domain: chargepoint.com}
+    - {slug: drivewealth, name: DriveWealth, domain: drivewealth.com}
+    - {slug: pubmatic, name: PubMatic, domain: pubmatic.com}
+    - {slug: quinstreet, name: QuinStreet, domain: quinstreet.com}
+    - {slug: scoutmotors, name: Scout Motors, domain: scoutmotors.com}
+    - {slug: snorkelai, name: Snorkel AI, domain: snorkel.ai}
+    - {slug: faradayfuture, name: Faraday Future, domain: ff.com}
+    - {slug: galaxydigitalservices, name: Galaxy Digital, domain: galaxy.com}
+    - {slug: motive, name: Motive, domain: gomotive.com}
+    - {slug: pathrobotics, name: Path Robotics, domain: path-robotics.com}
+    - {slug: squarespace, name: Squarespace, domain: squarespace.com}
+
+  lever:
+    - {slug: zoox, name: Zoox, domain: zoox.com}
+    - {slug: palantir, name: Palantir Technologies, domain: palantir.com}
+    - {slug: spotify, name: Spotify, domain: spotify.com}
+    - {slug: veeva, name: Veeva Systems, domain: veeva.com}
+    - {slug: saviynt, name: Saviynt, domain: saviynt.com}
+    - {slug: softworld, name: Softworld}
+    - {slug: egen, name: Egen, domain: egen.ai}
+    - {slug: field-ai, name: FieldAI, lca_name: "Field AI, Inc.", domain: fieldai.com}
+    - {slug: upscale-ai, name: Upscale AI}
+    - {slug: allegiantair, name: Allegiant, domain: allegiantair.com}
+    - {slug: pattern, name: Pattern, domain: pattern.com}
+    - {slug: weride, name: WeRide.ai, domain: weride.ai}
+    - {slug: coupa, name: Coupa Software, domain: coupa.com}
+    - {slug: extremenetworks, name: Extreme Networks, domain: extremenetworks.com}
+    - {slug: goodleap, name: GoodLeap, domain: goodleap.com}
+    - {slug: oliverwyman, name: Oliver Wyman Labs, domain: oliverwyman.com}
+    - {slug: aledade, name: Aledade, domain: aledade.com}
+    - {slug: mainspringenergy, name: Mainspring Energy, domain: mainspringenergy.com}
+    - {slug: includedhealth, name: Included Health, lca_name: Included Health Inc., domain: includedhealth.com}
 
   ashby:
     - {slug: openai, name: OpenAI, domain: openai.com}
@@ -49,6 +189,39 @@ companies:
     - {slug: linear, name: Linear Orbit, domain: linear.app}
     - {slug: benchling, name: Benchling, domain: benchling.com}
     - {slug: plaid, name: Plaid, domain: plaid.com}
+    - {slug: snowflake, name: Snowflake, domain: snowflake.com}
+    - {slug: resolveai, name: Resolve AI, domain: resolve.ai}
+    - {slug: gen-digital, name: Gen Digital, domain: gendigital.com}
+    - {slug: eliseai, name: EliseAI, lca_name: Elise A.I. Technologies Corp., domain: eliseai.com}
+    - {slug: inovalon, name: Inovalon, domain: inovalon.com}
+    - {slug: commure, name: Commure, domain: commure.com}
+    - {slug: 1x, name: 1X, domain: 1x.tech}
+    - {slug: cerebras, name: Cerebras Systems, domain: cerebras.ai}
+    - {slug: wayve, name: Wayve, domain: wayve.ai}
+    - {slug: illumio, name: Illumio, domain: illumio.com}
+    - {slug: baseten, name: Baseten, domain: baseten.co}
+    - {slug: lumaai, name: Luma AI, domain: lumalabs.ai}
+    - {slug: fireworks, name: Fireworks, domain: fireworks.ai}
+    - {slug: skydio, name: Skydio, domain: skydio.com}
+    - {slug: appfolio, name: AppFolio, domain: appfolio.com}
+    - {slug: thumbtack, name: Thumbtack, domain: thumbtack.com}
+    - {slug: junipersquare, name: Juniper Square, domain: junipersquare.com}
+    - {slug: maticrobots, name: Matic, domain: maticrobots.com}
+    - {slug: sophos, name: Sophos, domain: sophos.com}
+    - {slug: uipath, name: UiPath, domain: uipath.com}
+    - {slug: vanta, name: Vanta, domain: vanta.com}
+    - {slug: replit, name: Replit, domain: replit.com}
+    - {slug: amplitude, name: Amplitude, domain: amplitude.com}
+    - {slug: whoop, name: Whoop, domain: whoop.com}
+    - {slug: telus-digital, name: TELUS Digital, domain: telusdigital.com}
+    - {slug: fluidstack, name: Fluidstack, domain: fluidstack.io}
+    - {slug: plaud, name: Plaud, domain: plaud.ai}
+    - {slug: valon, name: Valon, domain: valon.com}
+    - {slug: airwallex, name: Airwallex, domain: airwallex.com}
+    - {slug: hinge-health, name: Hinge Health, lca_name: "Hinge Health, Inc.", domain: hingehealth.com}
+    - {slug: temporal, name: Temporal Technologies, domain: temporal.io}
+    - {slug: xero, name: Xero, domain: xero.com}
+    - {slug: qualified-health-pbc, name: Qualified Health, lca_name: Qualified Health PBC}
 
   # Large employers, which file most LCAs, post on Workday. Fetching reads
   # every listing but only opens postings from the last few days; see

@@ -30,8 +30,8 @@
 
 - **Finds current openings at the source.** Postings come straight from
   employers' job boards on Greenhouse, Lever, Ashby and Workday, plus Amazon's and
-  Microsoft's career sites. 36 employers ship by default, and `discover` finds
-  more.
+  Microsoft's career sites. Over 200 employers ship by default, each with a
+  record of H-1B filings, and `discover` finds more.
 - **Shows who has sponsored before.** For each employer: certified H-1B filings
   by quarter, how many were for new hires, and green card (PERM) filings, from the
   Department of Labor's public disclosure data.
