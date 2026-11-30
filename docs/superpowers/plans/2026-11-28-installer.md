@@ -852,7 +852,7 @@ git commit -m "feat(install): add the sponsorscan command for installed copies"
 #!/bin/sh
 # Installs SponsorScan for this user, with nothing to set up first:
 #
-#     curl -LsSf https://sponsorscan.pages.dev/install.sh | sh
+#     curl -LsSf https://sponsorscan.org/install.sh | sh
 #
 # Everything goes into one folder: uv (Astral's Python installer) at a pinned
 # version, the code of main's latest commit, Python 3.12 and the dependencies.
@@ -975,7 +975,7 @@ git add install.sh && git commit -m "feat(install): add the macOS and Linux inst
 ```powershell
 # Installs SponsorScan for this user, with nothing to set up first:
 #
-#     powershell -ExecutionPolicy ByPass -c "irm https://sponsorscan.pages.dev/install.ps1 | iex"
+#     powershell -ExecutionPolicy ByPass -c "irm https://sponsorscan.org/install.ps1 | iex"
 #
 # Everything goes into one folder: uv (Astral's Python installer) at a pinned
 # version, the code of main's latest commit, Python 3.12 and the dependencies.
@@ -1245,13 +1245,13 @@ into one folder, `~/.sponsorscan`, then opens the dashboard.
 **macOS and Linux**
 
 ```bash
-curl -LsSf https://sponsorscan.pages.dev/install.sh | sh
+curl -LsSf https://sponsorscan.org/install.sh | sh
 ```
 
 **Windows (PowerShell)**
 
 ```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://sponsorscan.pages.dev/install.ps1 | iex"
+powershell -ExecutionPolicy ByPass -c "irm https://sponsorscan.org/install.ps1 | iex"
 ```
 
 The dashboard opens in your browser at **http://127.0.0.1:8765**. Then:
@@ -1435,12 +1435,12 @@ curl -sI https://raw.githubusercontent.com/sponsorscan/sponsorscan/main/install.
 /install.ps1  https://raw.githubusercontent.com/sponsorscan/sponsorscan/main/install.ps1  302
 ```
 
-- [ ] **Step 3: Replace the setup commands** in `dist/app.js` so the macOS/Linux tab shows `curl -LsSf https://sponsorscan.pages.dev/install.sh | sh` and the Windows tab shows `powershell -ExecutionPolicy ByPass -c "irm https://sponsorscan.pages.dev/install.ps1 | iex"` (read the current tab code first and keep its structure and copy button). In `dist/index.html`, change `Requires Python 3.10+ and Git.` to `Requires only a terminal.`
+- [ ] **Step 3: Replace the setup commands** in `dist/app.js` so the macOS/Linux tab shows `curl -LsSf https://sponsorscan.org/install.sh | sh` and the Windows tab shows `powershell -ExecutionPolicy ByPass -c "irm https://sponsorscan.org/install.ps1 | iex"` (read the current tab code first and keep its structure and copy button). In `dist/index.html`, change `Requires Python 3.10+ and Git.` to `Requires only a terminal.`
 
 - [ ] **Step 4: Preview and show the user** (`node preview.cjs 4173 dist`, screenshot the setup section at desktop and 390px widths). Push only after they approve. After the deploy, confirm the redirect:
 
 ```bash
-curl -sI https://sponsorscan.pages.dev/install.sh | grep -i "^location"   # the raw GitHub URL
+curl -sI https://sponsorscan.org/install.sh | grep -i "^location"   # the raw GitHub URL
 ```
 
 ---

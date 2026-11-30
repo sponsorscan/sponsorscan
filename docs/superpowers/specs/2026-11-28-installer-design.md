@@ -96,8 +96,8 @@ In a clone, both locations are the same file.
 One-liners, shown in the README and on the website:
 
 ```
-macOS / Linux:  curl -LsSf https://sponsorscan.pages.dev/install.sh | sh
-Windows:        powershell -ExecutionPolicy ByPass -c "irm https://sponsorscan.pages.dev/install.ps1 | iex"
+macOS / Linux:  curl -LsSf https://sponsorscan.org/install.sh | sh
+Windows:        powershell -ExecutionPolicy ByPass -c "irm https://sponsorscan.org/install.ps1 | iex"
 ```
 
 The website redirects both addresses to `install.sh` and `install.ps1` in the
