@@ -272,11 +272,13 @@ link, a role type for filter chips (`engineering`, `data`, `research`,
 H-1B and green card filing counts, and up to three flags read from the
 description: `citizens_only`, `clearance` and `no_sponsorship`. The description
 itself is not written out. Most boards give a date without a time, so "new" is
-a day, not 24 hours.
+a day, not 24 hours. The file has one job per line, so a list committed to a
+repository several times a day changes only by the jobs that changed.
 
 | Flag | Effect |
 |---|---|
 | `--days 3` | Postings from today and up to 3 days back (default 1) |
+| `--all` | Every open US posting, dated or not, for a list of all the jobs. Workday postings are opened only when recent (see `--workday-days`), so older ones are not in the database to list |
 | `--writer workday` | Names the file in its header, when two runs each write half of a list |
 | `--companies path.yaml` | The board list whose `domain:` values become each job's logo domain |
 

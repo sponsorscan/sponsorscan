@@ -1807,20 +1807,22 @@ def spreadsheet_rows(rows):
 
 
 def cmd_feed(args):
-    """Write the day's new US postings as JSON, for a jobs page (jobs_feed.py)."""
+    """Write the day's new US postings, or with --all every open one, as JSON for a
+    jobs page (jobs_feed.py)."""
     import jobs_feed
 
     con = connect()
     try:
         feed = jobs_feed.build(con, datetime.now(timezone.utc).date(),
                                domains=jobs_feed.domains_from(args.companies),
-                               since_days=args.days, writer=args.writer)
+                               since_days=None if getattr(args, "all", False) else args.days,
+                               writer=args.writer)
     finally:
         con.close()
     path = jobs_feed.write(feed, args.out)
     companies = len({job["company"] for job in feed["jobs"]})
-    print(f"Wrote {len(feed['jobs'])} jobs at {companies} companies, posted since "
-          f"{feed['since']}, to {path.resolve()}")
+    which = f"posted since {feed['since']}" if feed["since"] else "every open posting"
+    print(f"Wrote {len(feed['jobs'])} jobs at {companies} companies, {which}, to {path.resolve()}")
 
 
 def cmd_report(args):
@@ -2064,6 +2066,8 @@ def main():
                     help="Names this file in its header, such as boards or workday")
     fd.add_argument("--days", type=int, default=1,
                     help="Postings from today and this many days back (default 1)")
+    fd.add_argument("--all", action="store_true",
+                    help="Every open US posting, dated or not, in place of the new ones")
     fd.add_argument("--companies", default=default_companies(),
                     help="Board list whose `domain:` values become each job's logo domain")
     fd.set_defaults(func=cmd_feed)

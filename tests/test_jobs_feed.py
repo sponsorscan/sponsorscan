@@ -121,6 +121,46 @@ def test_each_job_carries_what_the_page_shows(monkeypatch, tmp_path):
                    "h1b": 40, "green_card": 12}
 
 
+def test_all_lists_every_open_us_posting(monkeypatch, tmp_path):
+    # The website's all-jobs list: old and undated postings too, still US only.
+    con = _db(monkeypatch, tmp_path)
+    _job(con, "today", "Software Engineer", posted="2026-11-30")
+    _job(con, "older", "Software Engineer", posted="2026-10-02")
+    _job(con, "undated", "Software Engineer", posted="")
+    _job(con, "worded", "Software Engineer", posted="Posted Today")
+    _job(con, "london", "Software Engineer", location="London, United Kingdom")
+    feed = jobs_feed.build(con, TODAY, since_days=None)
+    assert _keys(feed) == ["older", "today", "undated", "worded"]
+    assert feed["since"] is None
+    # Newest first, undated last; a date in words is no date.
+    assert [j["posted"] for j in feed["jobs"]] == ["2026-11-30", "2026-10-02", "", ""]
+
+
+def test_the_file_has_one_job_per_line(monkeypatch, tmp_path):
+    # The website commits the list several times a day; a job per line keeps
+    # each commit to the jobs that changed.
+    con = _db(monkeypatch, tmp_path)
+    _job(con, "one", "Software Engineer")
+    _job(con, "two", "Data Engineer")
+    path = jobs_feed.write(jobs_feed.build(con, TODAY), tmp_path / "feed.json")
+    text = path.read_text(encoding="utf-8")
+    assert len(json.loads(text)["jobs"]) == 2
+    assert sum('"url":' in line for line in text.splitlines()) == 2
+    assert all(line.count('"url":') <= 1 for line in text.splitlines())
+
+
+def test_the_command_writes_every_job_with_all(monkeypatch, tmp_path):
+    con = _db(monkeypatch, tmp_path)
+    _job(con, "old", "Data Engineer", posted="2026-01-05")
+    con.close()
+    out = tmp_path / "all-boards.json"
+    companies = tmp_path / "companies.yaml"
+    companies.write_text("companies: {}\n", encoding="utf-8")
+    ss.cmd_feed(argparse.Namespace(out=str(out), writer="boards", days=1, all=True,
+                                   companies=str(companies)))
+    assert [j["posted"] for j in json.loads(out.read_text(encoding="utf-8"))["jobs"]] == ["2026-01-05"]
+
+
 def test_the_command_writes_the_file(monkeypatch, tmp_path):
     con = _db(monkeypatch, tmp_path)
     _job(con, "one", "Data Engineer", posted=date.today().isoformat())
