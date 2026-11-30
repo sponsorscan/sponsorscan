@@ -234,6 +234,32 @@ def test_foreign_cities_and_countries_are_not_us(location):
     assert sdr.location_verdict(location) == "non_us"
 
 
+# Postings that read as US: "usa" inside "Jerusalem" and "Busan", and a
+# building named Phoenix in Hyderabad.
+@pytest.mark.parametrize("location", [
+    "Israel, Jerusalem, Israel",
+    "Jerusalem",
+    "South Korea - Busan",
+    "Hyderabad - Phoenix Aquila, India, India",
+    "Hyderabad - Phoenix Aquila, India; Bengaluru, India, India",
+])
+def test_us_words_inside_foreign_places_are_not_us(location):
+    assert sdr.location_verdict(location) == "non_us"
+
+
+# A US city listed beside places abroad is still a US option.
+@pytest.mark.parametrize("location", [
+    "Phoenix or Hyderabad, India",
+    "Seattle, Toronto",
+    "Toronto Canada, San Francisco, Remote in US, Remote in Canada",
+    "New York City, Toronto, Chicago, EMEA, or Remote",
+    "Remote, USA",
+    "U.S. Remote",
+])
+def test_us_options_next_to_foreign_ones_stay_us(location):
+    assert sdr.location_verdict(location) == "us"
+
+
 @pytest.mark.parametrize("location", [
     "Vienna, VA",              # a US city named after a foreign one
     "Athens, GA",
