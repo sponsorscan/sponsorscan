@@ -36,6 +36,17 @@ def test_degree_required_flags_default_to_on(tmp_path):
     assert profile["reject_masters_mentions"] is False
 
 
+def test_phd_roles_are_off_for_a_profile_that_does_not_ask(tmp_path):
+    # Profiles written before the setting existed keep their results.
+    profile = load_profile(write_profile(tmp_path, {"profile_id": "x"}))
+    assert profile["include_phd_roles"] is False
+
+
+def test_phd_roles_must_be_true_or_false(tmp_path):
+    with pytest.raises(ProfileError, match="include_phd_roles"):
+        load_profile(write_profile(tmp_path, {"profile_id": "x", "include_phd_roles": "yes"}))
+
+
 def test_nested_output_files_merge_rather_than_replace(tmp_path):
     profile = load_profile(write_profile(tmp_path, {
         "profile_id": "x",

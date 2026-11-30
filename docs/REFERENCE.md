@@ -368,7 +368,8 @@ eligibility checks and resume-weighted ranking.
 
 A personalized setup may account for:
 
-- target role families;
+- target role families, including research roles and, for someone with a
+  PhD, postdocs (see [OPT_SETUP.md](OPT_SETUP.md#research-roles));
 - skills demonstrated on the candidate's resume, entered by hand rather than
   parsed from a file;
 - maximum acceptable experience requirements;

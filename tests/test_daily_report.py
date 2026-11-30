@@ -92,10 +92,76 @@ def test_degree_required_flag_can_be_disabled():
     assert bonus is not None
 
 
-def test_postdoc_and_faculty_always_rejected():
+def test_a_job_described_as_a_postdoc_is_rejected_by_default():
     _, reason, _, _ = sdr.career_level_score(
         "Research Engineer", "This is a postdoctoral appointment.", {})
-    assert reason == "postdoctoral/faculty role"
+    assert reason == "postdoctoral role"
+
+
+def test_faculty_and_postdocs_as_colleagues_do_not_reject():
+    # University postings name the people a role works with. Treating that as
+    # the role itself dropped 21 of 22 such research postings in a 30-day sample.
+    bonus, reason, _, _ = sdr.career_level_score(
+        "Research Software Engineer",
+        "You will work closely with faculty, postdocs and graduate students.", {})
+    assert reason is None
+    assert bonus is not None
+
+
+def test_a_faculty_title_is_rejected_even_with_phd_roles():
+    _, reason, _, _ = sdr.career_level_score(
+        "Assistant Professor of Computer Science", "", {"include_phd_roles": True})
+    assert reason == "faculty title"
+
+
+@pytest.mark.parametrize("title, description", [
+    ("Postdoctoral Research Associate", ""),
+    ("PhD Research Scientist", ""),
+    ("Research Engineer", "This is a postdoctoral appointment."),
+    ("Research Scientist", "A PhD in physics is required."),
+])
+def test_phd_level_roles_are_kept_only_with_phd_roles(title, description):
+    _, default_reason, _, _ = sdr.career_level_score(title, description, {})
+    bonus, reason, _, _ = sdr.career_level_score(
+        title, description, {"include_phd_roles": True})
+    assert default_reason is not None
+    assert reason is None
+    assert bonus is not None
+
+
+# ------------------------------------------------------- research families
+
+RESEARCH_ROLES = ["Postdoctoral Researcher", "Research Software Engineer",
+                  "Research Programmer", "Computational Scientist", "Bioinformatics",
+                  "Research Associate", "Data Analyst"]
+
+
+@pytest.mark.parametrize("title, family", [
+    ("Research Software Engineer", "Research Software Engineer"),
+    ("Scientific Software Developer", "Research Software Engineer"),
+    ("Research Programmer, Genomics", "Research Programmer"),
+    ("Scientific Programmer", "Research Programmer"),
+    ("Computational Biologist", "Computational Scientist"),
+    ("Computational Scientist, Climate", "Computational Scientist"),
+    ("Bioinformatics Scientist", "Bioinformatics"),
+    ("Bioinformatician", "Bioinformatics"),
+    ("Research Associate, Machine Learning", "Research Associate"),
+    ("Research Specialist", "Research Associate"),
+    ("Data Analyst", "Data Analyst"),
+    ("Postdoctoral Fellow in AI", "Postdoctoral Researcher"),
+    ("Postdoc, Robotics", "Postdoctoral Researcher"),
+])
+def test_research_families_match_their_titles(title, family):
+    roles = sdr.build_target_roles({"target_roles": RESEARCH_ROLES})
+    assert sdr.classify_role(title, roles)[0] == family
+
+
+@pytest.mark.parametrize("title", ["Data Analyst", "Research Associate",
+                                   "Bioinformatics Scientist"])
+def test_a_profile_without_roles_does_not_take_research_titles(title):
+    # The built-in set, used when a profile names no roles, stays as it was, so
+    # nobody's matches change until they ask for research roles.
+    assert sdr.classify_role(title, sdr.build_target_roles({}))[0] is None
 
 
 # ----------------------------------------------------------- US locations

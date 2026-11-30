@@ -95,6 +95,7 @@ The citizen example includes these defaults:
 | `reject_phd_required` | Reject postings that *require* a PhD (default true) |
 | `reject_masters_mentions` | Reject postings that mention a master's degree at all, including "a plus" |
 | `reject_phd_mentions` | Reject postings that mention a PhD at all, including "a plus" |
+| `include_phd_roles` | For someone with or finishing a PhD: keep postdoc and PhD-titled roles, and postings that require a PhD, which are otherwise dropped (default false) |
 | `reject_clearance_roles` | Reject roles that require a security clearance |
 | `reject_citizenship_required` | Keep or reject U.S.-citizenship-required roles |
 | `reject_permanent_authorization_required` | Keep or reject permanent-work-authorization roles |
