@@ -13,6 +13,9 @@ The website builds its list in two halves, each written by its own run:
 GitHub's servers fetch every board but Workday (`fetch-jobs --skip-providers
 workday`) and a home computer fetches Workday alone (`--providers workday`).
 `--writer` names which half a file is.
+
+`--all` writes every open US posting instead, dated or not, for a list of all
+the jobs rather than the new ones.
 """
 from __future__ import annotations
 
@@ -92,8 +95,9 @@ def _filing_history(con):
 
 
 def build(con, today, domains=None, since_days=1, writer="boards") -> dict:
-    """The feed for postings dated `since_days` before `today` or later."""
-    since = (today - timedelta(days=since_days)).isoformat()
+    """The feed for postings dated `since_days` before `today` or later, or for
+    every open posting, dated or not, when `since_days` is None."""
+    since = None if since_days is None else (today - timedelta(days=since_days)).isoformat()
     history = _filing_history(con)
     domains = domains or {}
     has_lca_name = "lca_name" in {r[1] for r in con.execute("PRAGMA table_info(jobs)")}
@@ -103,8 +107,11 @@ def build(con, today, domains=None, since_days=1, writer="boards") -> dict:
     jobs, seen = [], set()
     for key, source, company, company_norm, title, location, url, posted, description, lca_name in rows:
         day = (posted or "")[:10]
-        if key in seen or not _DATE.fullmatch(day) or day < since:
+        dated = bool(_DATE.fullmatch(day))
+        if key in seen or (since is not None and (not dated or day < since)):
             continue
+        if not dated:
+            day = ""
         if sdr.location_verdict(location) == "non_us":
             continue
         seen.add(key)
@@ -116,7 +123,7 @@ def build(con, today, domains=None, since_days=1, writer="boards") -> dict:
             "flags": badges(f"{title}\n{description or ''}"),
             "h1b": h1b, "green_card": green_card,
         })
-    # Newest first, then the employers with the most filings.
+    # Newest first (undated last), then the employers with the most filings.
     jobs.sort(key=lambda job: (job["posted"], job["h1b"]), reverse=True)
     built = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     return {"version": 1, "built": built, "writer": writer, "since": since, "jobs": jobs}
@@ -131,11 +138,17 @@ def domains_from(companies_path) -> dict:
 
 
 def write(feed, out) -> Path:
-    """Write the feed whole, so a page never reads a half-written file."""
+    """Write the feed whole, so a page never reads a half-written file.
+
+    One job per line: the website commits its lists several times a day, and a
+    line per job keeps each commit to the jobs that changed.
+    """
     path = Path(out)
     path.parent.mkdir(parents=True, exist_ok=True)
+    compact = {"ensure_ascii": False, "separators": (",", ":")}
+    head = json.dumps({key: value for key, value in feed.items() if key != "jobs"}, **compact)
+    lines = ",\n".join(json.dumps(job, **compact) for job in feed["jobs"])
     temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(json.dumps(feed, ensure_ascii=False, separators=(",", ":")),
-                         encoding="utf-8")
+    temporary.write_text(f'{head[:-1]},"jobs":[\n{lines}\n]}}\n', encoding="utf-8")
     os.replace(temporary, path)
     return path
