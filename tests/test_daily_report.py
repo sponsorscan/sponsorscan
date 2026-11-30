@@ -271,6 +271,44 @@ def test_us_places_with_foreign_names_stay_us(location):
     assert sdr.location_verdict(location) == "us"
 
 
+# Boards that write a country's two-letter code beside the city, where the code
+# is also a state's: India's IN is Indiana's, Canada's CA is California's. Each
+# reached a feed as a US job.
+@pytest.mark.parametrize("location", [
+    "IN - Bangalore",
+    "Bangalore - IN",
+    "Pune, IN",
+    "CA - Toronto",
+    "Toronto, ON, CA",
+    "DE - Berlin",
+    "Munich, DE",
+    "IL - Tel Aviv",
+    "ID - Jakarta",
+])
+def test_country_codes_shared_with_states_are_read_by_their_city(location):
+    assert sdr.location_verdict(location) == "non_us"
+
+
+# The same codes beside a city outside that country are still the state.
+@pytest.mark.parametrize("location", [
+    "Dublin, CA",
+    "CA - San Francisco",
+    "New Lebanon, IN",
+    "Indianapolis, IN",
+    "Berlin, MD",
+    "Dublin, CA; San Francisco, CA",
+])
+def test_shared_codes_beside_other_cities_stay_states(location):
+    assert sdr.location_verdict(location) == "us"
+
+
+def test_shared_code_cities_are_all_foreign_cities():
+    # A city added to one list and not the other would match one way only.
+    for code, cities in sdr.SHARED_CODE_CITIES.items():
+        assert code in sdr.US_STATE_CODES
+        assert cities <= sdr.NON_US_CITIES, cities - sdr.NON_US_CITIES
+
+
 # ------------------------------------------------------------ company tier
 
 @pytest.mark.parametrize("company", ["Fig Inc", "Red", "Scal", "Open"])
