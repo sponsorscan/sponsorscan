@@ -1778,6 +1778,26 @@ def match_employer(company_norm, index, keys, cutoff):
     return best, top
 
 
+# Titles, company names and locations come from other companies' job boards.
+# A CSV cell that starts with one of these runs as a formula once the file is
+# opened in Excel, Numbers or Google Sheets, which can send other cells to
+# whoever wrote the posting. A leading apostrophe keeps it text (OWASP's advice
+# on CSV injection). Numbers are not strings, so scores stay numbers.
+_FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+
+
+def spreadsheet_cell(value):
+    """`value` as a CSV cell that a spreadsheet shows as text, never runs."""
+    if isinstance(value, str) and value.startswith(_FORMULA_START):
+        return "'" + value
+    return value
+
+
+def spreadsheet_rows(rows):
+    """Each row of a CSV about to be written, with spreadsheet_cell applied."""
+    return [{key: spreadsheet_cell(value) for key, value in row.items()} for row in rows]
+
+
 def cmd_report(args):
     con = connect()
     index = load_employer_index(con)
@@ -1860,7 +1880,7 @@ def cmd_report(args):
                                 "source", "signals", "url", "lca_certified",
                                 "lca_senior_wage_share", "lca_denied_withdrawn_rate"])
             w.writeheader()
-            w.writerows(results)
+            w.writerows(spreadsheet_rows(results))
         print(f"Wrote {len(results)} rows to {os.path.abspath(args.out)}")
 
     print(f"\n{dropped} postings dropped on explicit disqualifiers "

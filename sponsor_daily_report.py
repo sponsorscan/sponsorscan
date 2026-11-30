@@ -31,7 +31,7 @@ from profile_loader import (ProfileError, authorization_warnings, describe_profi
                             load_profile, needs_sponsorship)
 from skill_patterns import SKILL_PATTERNS
 from sponsorscan import (CLEARANCE_RES, HAVE_RAPIDFUZZ, ONLY_CITIZENS, is_senior_title,
-                         match_employer, norm_employer)
+                         match_employer, norm_employer, spreadsheet_rows)
 
 DB_PATH = Path(os.environ.get("SPONSORSCAN_DB", "sponsorscan.db"))
 DEFAULT_STATE = Path(".sponsorscan_state.json")
@@ -1117,7 +1117,7 @@ def write_csv(path, rows, fieldnames):
     with open(path, "w", newline="", encoding="utf-8-sig") as fh:
         writer = csv.DictWriter(fh, fieldnames=fieldnames)
         writer.writeheader()
-        writer.writerows(rows)
+        writer.writerows(spreadsheet_rows(rows))  # board text opens as text
 
 
 def parse_posted_datetime(value):
