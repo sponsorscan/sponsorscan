@@ -81,6 +81,7 @@ The OPT example includes these defaults:
 | `reject_permanent_authorization_required` | Reject jobs requiring permanent or unrestricted work authorization |
 | `reject_opt_excluded` | Reject postings that explicitly exclude OPT, STEM OPT, or CPT candidates |
 | `reject_no_future_sponsorship` | Reject postings that refuse sponsorship "now or in the future". OPT ends, so such a job cannot lead to an H-1B, and the application's "will you now or in the future require sponsorship?" question gets an automatic no. Set it to false to keep them, for example if a job for the length of your OPT is enough |
+| `include_phd_roles` | For someone with or finishing a PhD: keep postdoc and PhD-titled roles, and postings that require a PhD, which are otherwise dropped (default false) |
 
 A generic statement such as:
 
@@ -226,6 +227,26 @@ Example:
 
 Avoid adding very broad labels unless you are comfortable reviewing unrelated
 matches.
+
+### Research roles
+
+Universities, their affiliated nonprofits and national labs sponsor H-1Bs
+outside the annual lottery, and most of what they post is research. These
+families can go in `target_roles` by name:
+
+- `Research Software Engineer` (also scientific software engineer or developer)
+- `Research Programmer` (also scientific programmer)
+- `Computational Scientist` (also computational biologist, researcher or engineer)
+- `Bioinformatics` (bioinformatics scientist, engineer or analyst; bioinformatician)
+- `Research Associate` (also research specialist)
+- `Data Analyst`
+- `Postdoctoral Researcher` (postdoctoral fellow, scholar or research associate; postdoc)
+
+`Research Associate` and `Postdoctoral Researcher` titles name no field, so a
+posting in one counts only when it mentions a skill from `skills`. Postdoctoral
+and PhD-level roles also need `"include_phd_roles": true`, for someone who has
+or is finishing a PhD. A profile that lists no roles does not get these
+families.
 
 ## 7. Add resume skills
 

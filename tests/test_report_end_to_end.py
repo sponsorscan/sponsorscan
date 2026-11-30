@@ -446,3 +446,41 @@ def test_output_paths_are_printed_in_full(workspace):
     assert result.returncode == 0, result.stdout + result.stderr
     assert str((workspace / "all.csv").resolve()) in result.stdout
     assert str((workspace / "new.csv").resolve()) in result.stdout
+
+
+def _add_jobs(workspace, jobs):
+    """Add (company, title, description) postings in Chicago, posted 2 hours ago."""
+    from sponsorscan import norm_employer
+    posted = (datetime.now(timezone.utc) - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    con = sqlite3.connect(workspace / "sponsorscan.db")
+    con.executemany(
+        "INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?)",
+        [(f"extra:{i}", "test", company, norm_employer(company), title, "Chicago, IL",
+          f"https://example.com/extra/{i}", posted, description, "2026-11-29")
+         for i, (company, title, description) in enumerate(jobs)])
+    con.commit()
+    con.close()
+
+
+def test_a_broad_research_title_needs_one_of_your_skills(workspace):
+    # "Postdoctoral Research Associate" names no field: in a 30-day sample of
+    # university boards most were in surgery, microbiology and the like. It
+    # counts only when the posting names a skill from the profile.
+    _add_jobs(workspace, [
+        ("Benchling", "Postdoctoral Research Associate",
+         "Build protein design models in Python."),
+        ("Benchling", "Postdoctoral Research Associate - Surgery",
+         "Clinical outcomes research in the operating room."),
+        ("Benchling", "Research Software Engineer", "Maintain the lab's tools."),
+    ])
+    profile = workspace / "research.json"
+    profile.write_text(json.dumps({
+        "profile_id": "research", "include_phd_roles": True, "skills": {"Python": 5},
+        "target_roles": ["Postdoctoral Researcher", "Research Software Engineer"]}),
+        encoding="utf-8")
+    run_report(workspace, "--profile", str(profile))
+    titles = {r["title"] for r in read_csv(workspace / "all.csv")}
+    assert "Postdoctoral Research Associate" in titles
+    assert "Postdoctoral Research Associate - Surgery" not in titles
+    # A computational title says its field, so it needs no skill match.
+    assert "Research Software Engineer" in titles

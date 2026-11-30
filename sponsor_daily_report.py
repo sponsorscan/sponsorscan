@@ -85,6 +85,31 @@ ROLE_DEFINITIONS = [
       r"\bsoftware development engineer\b", r"\bsde\b"], 47),
 ]
 
+# Research families, mostly posted by universities and national labs, which
+# sponsor H-1Bs outside the lottery. A profile gets them by naming them; they
+# stay out of the built-in set used when it names none, so adding them changed
+# nobody's matches. Postdoctoral titles reach this only with include_phd_roles:
+# without it career_level_score drops them first.
+RESEARCH_ROLE_DEFINITIONS = [
+    ("Postdoctoral Researcher", [r"\bpost[ -]?doc(?:toral)?\b"], 55),
+    ("Research Software Engineer",
+     [r"\bresearch software (?:engineer|developer)\b",
+      r"\bscientific software (?:engineer|developer)\b"], 58),
+    ("Research Programmer",
+     [r"\bresearch programmer\b", r"\bscientific programmer\b"], 52),
+    ("Computational Scientist",
+     [r"\bcomputational (?:scientist|biologist|researcher|engineer)\b"], 56),
+    ("Bioinformatics", [r"\bbioinformatic(?:s|ian)\b"], 55),
+    ("Research Associate",
+     [r"\bresearch associate\b", r"\bresearch specialist\b"], 48),
+    ("Data Analyst", [r"\bdata analyst\b"], 47),
+]
+
+# Families whose titles name no field: a "Postdoctoral Research Associate" may
+# be in surgery or microbiology, as most were in a 30-day sample of university
+# boards. A posting in one counts only when it names a skill from the profile.
+FIELD_OPEN_FAMILIES = {"Postdoctoral Researcher", "Research Associate"}
+
 # Names a profile may use for a family listed above under a different label.
 ROLE_NAME_ALIASES = {
     "AI Engineer": "AI/ML Engineer",
@@ -97,7 +122,8 @@ DEFAULT_ROLE_SCORE = 47
 TARGET_ROLES = [(name, [re.compile(p, re.I) for p in pats], score)
                 for name, pats, score in ROLE_DEFINITIONS]
 
-_ROLE_BY_NAME = {name: (pats, score) for name, pats, score in ROLE_DEFINITIONS}
+_ROLE_BY_NAME = {name: (pats, score)
+                 for name, pats, score in ROLE_DEFINITIONS + RESEARCH_ROLE_DEFINITIONS}
 
 
 def build_target_roles(profile):
@@ -253,8 +279,17 @@ PHD_MENTION_RE = re.compile(
 MASTERS_MENTION_RE = re.compile(
     rf"\b(?:master'?s(?: degree)?|{_MS_DEGREE}|m\.?\s*sc\.?|graduate degree)\b", re.I)
 
-ACADEMIC_ROLE_RE = re.compile(
-    r"\b(?:postdoctoral|post-doc|postdoc|faculty|professor)\b", re.I)
+# Faculty posts are hired another way, so a faculty title is dropped for every
+# profile. Read from the title only: university postings name the faculty and
+# postdocs a role works with, which is not the role itself.
+FACULTY_TITLE = re.compile(r"\b(?:faculty|professor)\b", re.I)
+
+# A description saying the job itself is a postdoc, under another title
+# ("Research Engineer ... This is a postdoctoral appointment").
+POSTDOC_ROLE_RE = re.compile(
+    r"\bpost[ -]?doc(?:toral)? (?:appointment|position|fellowship|fellow|scholar|"
+    r"researcher|research (?:associate|scientist|fellow)|training)\b"
+    r"|\bthis (?:is a |position is a )?post[ -]?doc", re.I)
 
 # Years-of-experience requirements, such as:
 #   "10+ years of overall experience"
@@ -861,8 +896,11 @@ def career_level_score(title, description, profile=None):
     description_text = description or ""
     text = f"{title_text}\n{description_text}"
     profile = profile or {}
+    # On for someone with or finishing a PhD: postdocs and PhD-level roles,
+    # the largest share of what universities and national labs sponsor.
+    phd_roles = profile.get("include_phd_roles", False)
 
-    if PHD_TITLE.search(title_text):
+    if not phd_roles and PHD_TITLE.search(title_text):
         return None, "PhD/doctoral/postdoc title", [], None
 
     if profile.get("reject_level_ii_plus_titles", True) and \
@@ -872,12 +910,16 @@ def career_level_score(title, description, profile=None):
     if profile.get("reject_senior_titles", True) and is_senior_title(title_text):
         return None, "senior-level title", [], None
 
-    if ACADEMIC_ROLE_RE.search(text):
-        return None, "postdoctoral/faculty role", [], None
+    if FACULTY_TITLE.search(title_text):
+        return None, "faculty title", [], None
+
+    if not phd_roles and POSTDOC_ROLE_RE.search(description_text):
+        return None, "postdoctoral role", [], None
 
     # A stated requirement for a graduate degree. Distinct from a passing
-    # mention, and on by default because it is a genuine hard blocker.
-    if profile.get("reject_phd_required", True) and \
+    # mention, and on by default because it is a genuine hard blocker, except
+    # for someone who has the PhD.
+    if profile.get("reject_phd_required", True) and not phd_roles and \
             PHD_REQUIRED_RE.search(description_text):
         return None, "PhD required in description", [], None
 
@@ -1374,6 +1416,9 @@ def _generate_report(profile, db_path, args, seen=None, tracked_companies=None,
             counts["location_unclear"] += 1
 
         skills, skill_score = score_skills(title, description, resume_skills)
+        if role_family in FIELD_OPEN_FAMILIES and not skills:
+            counts["role"] += 1  # a research title outside the profile's field
+            continue
         resume_fit = min(100, role_base + skill_score)
 
         tier = company_tier(company, tiers)

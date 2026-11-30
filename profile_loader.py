@@ -52,6 +52,9 @@ DEFAULT_PROFILE: dict[str, Any] = {
     "reject_masters_required": True,
     "reject_masters_mentions": False,
     "reject_phd_mentions": False,
+    # For someone with or finishing a PhD: keeps postdoc and PhD-titled roles
+    # and postings that require a PhD, which are otherwise dropped.
+    "include_phd_roles": False,
     "reject_clearance_roles": True,
     "reject_citizenship_required": True,
     "reject_permanent_authorization_required": True,
@@ -183,6 +186,7 @@ def validate_profile(profile: dict[str, Any]) -> None:
         "reject_masters_required",
         "reject_masters_mentions",
         "reject_phd_mentions",
+        "include_phd_roles",
         "reject_clearance_roles",
         "reject_citizenship_required",
         "reject_permanent_authorization_required",
