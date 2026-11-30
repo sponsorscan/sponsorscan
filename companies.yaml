@@ -249,6 +249,21 @@ companies:
     # Data Analytics, since most of Walmart's openings are in stores.
     - {slug: "walmart/wd504/WalmartExternal?jobFamilyGroup=e83ebdbd2a0a01e7e1477a8948e904c6&jobFamilyGroup=e83ebdbd2a0a01af0185848948e94dc6",
        name: Walmart, lca_name: Wal-Mart Associates, domain: walmart.com}
+    # Cap-exempt employers: universities, their affiliated nonprofits and
+    # national labs. Their H-1B petitions skip the lottery, which matters most
+    # on OPT. Most of their openings are research, clinical and staff roles,
+    # and tech titles are a small, senior-leaning share. lca_name is the name
+    # each files under at DOL. Brookhaven's site really is named "Externa".
+    - {slug: bnl/wd1/Externa, name: Brookhaven National Laboratory, domain: bnl.gov}
+    - {slug: fermilab/wd5/FermilabCareers, name: Fermilab, lca_name: "Fermi Forward Discovery Group, LLC", domain: fnal.gov}
+    - {slug: utaustin/wd1/UTstaff, name: University of Texas at Austin, lca_name: The University of Texas at Austin, domain: utexas.edu}
+    - {slug: tamus/wd1/TAMU_External, name: Texas A&M University, domain: tamu.edu}
+    - {slug: wustl/wd1/External, name: Washington University in St. Louis, lca_name: Washington University, domain: wustl.edu}
+    - {slug: upenn/wd1/careers-at-penn, name: University of Pennsylvania, lca_name: TRUSTEES OF THE UNIVERSITY OF PENNSYLVANIA, domain: upenn.edu}
+    - {slug: uchicago/wd5/External, name: University of Chicago, lca_name: The University of Chicago, domain: uchicago.edu}
+    - {slug: brown/wd5/staff-careers-brown, name: Brown University, domain: brown.edu}
+    - {slug: asu/wd1/ASUStaffCareers, name: Arizona State University, domain: asu.edu}
+    - {slug: wgu/wd5/External, name: Western Governors University, domain: wgu.edu}
 
   # Amazon, the largest H-1B filer, runs its own job site. One search covers
   # all of Amazon (AWS, Devices, Ring...), so the slug lists job categories as
@@ -266,6 +281,3 @@ companies:
   eightfold:
     - {slug: "apply.careers.microsoft.com/careers?domain=microsoft.com&query=software engineer&query=data scientist&query=applied scientist",
        name: Microsoft, lca_name: Microsoft Corporation, domain: microsoft.com}
-
-# Cap-exempt employers (universities, university-affiliated nonprofits, national
-# labs) often run Workday too, so their boards can be added the same way.
