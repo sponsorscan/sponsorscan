@@ -1,6 +1,6 @@
 # Installs SponsorScan for this user, with nothing to set up first:
 #
-#     powershell -ExecutionPolicy ByPass -c "irm https://sponsorscan.pages.dev/install.ps1 | iex"
+#     powershell -ExecutionPolicy ByPass -c "irm https://sponsorscan.org/install.ps1 | iex"
 #
 # Everything goes into one folder: uv (Astral's Python installer) at a pinned
 # version, the code of main's latest commit, Python 3.12 and the dependencies.

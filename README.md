@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://sponsorscan.pages.dev">Website</a> &nbsp;|&nbsp;
+  <a href="https://sponsorscan.org">Website</a> &nbsp;|&nbsp;
   <a href="#quick-start">Quick start</a> &nbsp;|&nbsp;
   <a href="docs/DASHBOARD.md">Dashboard guide</a> &nbsp;|&nbsp;
   <a href="docs/REFERENCE.md">Reference</a>
@@ -56,13 +56,13 @@ into one folder, `~/.sponsorscan`, then opens the dashboard.
 **macOS and Linux**
 
 ```bash
-curl -LsSf https://sponsorscan.pages.dev/install.sh | sh
+curl -LsSf https://sponsorscan.org/install.sh | sh
 ```
 
 **Windows (PowerShell)**
 
 ```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://sponsorscan.pages.dev/install.ps1 | iex"
+powershell -ExecutionPolicy ByPass -c "irm https://sponsorscan.org/install.ps1 | iex"
 ```
 
 The dashboard opens in your browser at **http://127.0.0.1:8765**. Then:
