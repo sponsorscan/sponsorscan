@@ -777,6 +777,10 @@ US_EXPLICIT = (
     "united states", "usa", "u.s.", "remote - us", "remote, us", "remote us",
     "us remote", "remote (us)", "north america",
 )
+# Whole words, so the "usa" inside "Jerusalem" and "Busan" is not the USA.
+US_EXPLICIT_RE = re.compile(r"(?<![a-z])(?:" + "|".join(map(re.escape, US_EXPLICIT)) + r")(?![a-z])")
+# The places a location names: "Seattle, Toronto or Remote" names three.
+_PLACE_SPLIT = re.compile(r"[,;|/]|\bor\b|\band\b")
 
 # A state code at the end of a segment, optionally followed by a ZIP:
 # "San Francisco, CA", "Austin, TX 78701". Deliberately anchored, because a
@@ -819,13 +823,16 @@ def location_verdict(location):
     loc = _plain(location)
     if not loc:
         return "unclear"
-    if any(term in loc for term in US_EXPLICIT):
+    if US_EXPLICIT_RE.search(loc):
         return "us"
     segments = [s.strip().rstrip(".") for s in _LOCATION_SPLIT.split(loc)]
     if any(_segment_is_us(s) for s in segments if s):
         return "us"
     # Before the foreign check, so "New York City or London" is a US option.
-    if US_CITY_RE.search(loc):
+    # Not when the same place also names somewhere abroad: "Hyderabad - Phoenix
+    # Aquila" is a building in Hyderabad.
+    if any(US_CITY_RE.search(place) and not NON_US_RE.search(place)
+           for place in _PLACE_SPLIT.split(loc)):
         return "us"
     if NON_US_RE.search(loc):
         return "non_us"
