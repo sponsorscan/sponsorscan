@@ -93,6 +93,24 @@ def test_asking_keeps_blank_answers_and_hides_the_secrets():
     assert not any("GMAIL_APP_PASSWORD" in p or "TELEGRAM_BOT_TOKEN" in p for p in shown)
 
 
+def test_a_special_key_in_a_hidden_answer_is_dropped():
+    # Python's getpass on Windows keeps an arrow, Home, Insert or Delete key as
+    # "\xe0" or "\x00" and the key's letter, so one stray key ruined a password.
+    answers = iter(["\xe0Rabcd efgh ijkl mnop", "\x00Kbot:token"])
+    values = alert_settings.ask_values({}, ask=lambda prompt: "",
+                                       ask_hidden=lambda prompt: next(answers))
+    assert values["GMAIL_APP_PASSWORD"] == "abcdefghijklmnop"
+    assert values["TELEGRAM_BOT_TOKEN"] == "bot:token"
+
+
+def test_an_app_password_that_is_not_16_letters_is_asked_for_again(capsys):
+    answers = iter(["abc", "abcd efgh ijkl mnop", ""])
+    values = alert_settings.ask_values({}, ask=lambda prompt: "",
+                                       ask_hidden=lambda prompt: next(answers))
+    assert values["GMAIL_APP_PASSWORD"] == "abcdefghijklmnop"
+    assert "16 letters" in capsys.readouterr().out
+
+
 def test_doctor_reads_the_saved_settings(tmp_path, monkeypatch):
     # doctor's alert checks must see what `run` will use, not only the terminal.
     from pathlib import Path

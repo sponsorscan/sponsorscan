@@ -85,6 +85,21 @@ def _credentials(monkeypatch):
     monkeypatch.setenv("NOTIFICATION_EMAIL", "you@example.com")
 
 
+def test_a_password_that_is_not_16_letters_is_explained_before_logging_in(
+        monkeypatch, capsys):
+    # A stray key code in front of it made smtplib fail with "'ascii' codec
+    # can't encode character", which says nothing about what to fix.
+    _credentials(monkeypatch)
+    monkeypatch.setenv("GMAIL_APP_PASSWORD", "\xe0Rabcd efgh ijkl mnop")
+    logins = []
+    monkeypatch.setattr(email, "verify_login", lambda *args: logins.append(args))
+    assert email.main(["--check"]) == 1
+    err = capsys.readouterr().err
+    assert "16 letters" in err
+    assert "abcdefghijklmnop" not in err  # never print the password
+    assert logins == []
+
+
 def test_check_logs_in_without_sending(monkeypatch, capsys):
     _credentials(monkeypatch)
     logins, sent = [], []

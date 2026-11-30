@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import getpass
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -126,13 +127,35 @@ def alerts(values) -> dict:
     return status
 
 
+def app_password(text) -> str | None:
+    """A Gmail App Password without Google's display spaces, or None if `text`
+    is not one: Google issues them as exactly 16 letters."""
+    letters = "".join(text.split())
+    return letters if len(letters) == 16 and letters.isascii() and letters.isalpha() else None
+
+
+def _without_key_codes(text):
+    """Python's getpass on Windows keeps an arrow, Home, Insert or Delete key
+    as "\\xe0" or "\\x00" followed by the key's letter; none belong in a setting."""
+    return re.sub("[\x00\xe0].", "", text, flags=re.DOTALL)
+
+
 def ask_values(current, ask=input, ask_hidden=getpass.getpass) -> dict:
     """Ask for each setting; a blank answer keeps what was saved."""
     values = dict(current)
     for key, label, hidden in FIELDS:
         shown = ("saved" if key in current else "") if hidden else current.get(key, "")
         prompt = f"{label}\n  {key}{f' [{shown}]' if shown else ''}: "
-        answer = (ask_hidden if hidden else ask)(prompt).strip()
+        while True:
+            answer = (ask_hidden if hidden else ask)(prompt)
+            answer = (_without_key_codes(answer) if hidden else answer).strip()
+            if answer and key == "GMAIL_APP_PASSWORD":
+                if app_password(answer) is None:
+                    print("  That is not an App Password, which is 16 letters. Paste it "
+                          "again, or press Enter to keep what was there.")
+                    continue
+                answer = app_password(answer)
+            break
         if answer:
             values[key] = answer
     return values

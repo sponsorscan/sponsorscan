@@ -90,6 +90,26 @@ def normalize_app_password(value: str) -> str:
     return "".join(value.split())
 
 
+def app_password_problem(password: str, sender: str) -> str | None:
+    """Why `password` cannot be a Gmail App Password, or None when it can be.
+
+    Google issues them as 16 letters. Anything else fails at login, and a stray
+    non-ASCII character fails inside smtplib with an encoding error that says
+    nothing useful, so this is checked first. It never quotes the password.
+    """
+    if len(password) == 16 and password.isascii() and password.isalpha():
+        return None
+    odd = sum(1 for c in password if not (c.isascii() and c.isalpha()))
+    return (
+        f"GMAIL_APP_PASSWORD has {len(password)} characters"
+        f"{f', {odd} of them not letters' if odd else ''}, but a Gmail App Password "
+        "is 16 letters (Google shows them in four groups of four). Copy it again, or "
+        f"create a new one at https://myaccount.google.com/apppasswords while signed "
+        f"in as {sender}, then save it with `python sponsorscan.py secrets` or set "
+        "the variable again."
+    )
+
+
 def explain_smtp_error(exc: Exception, sender: str) -> str:
     """Turn a login failure into the step that fixes it."""
     if isinstance(exc, smtplib.SMTPAuthenticationError):
@@ -418,6 +438,9 @@ def main(argv=None) -> int:
     try:
         sender = require_env("GMAIL_ADDRESS")
         app_password = normalize_app_password(require_env("GMAIL_APP_PASSWORD"))
+        problem = app_password_problem(app_password, sender)
+        if problem:
+            raise EmailConfigurationError(problem)
         recipient = require_env("NOTIFICATION_EMAIL")
 
         csv_path = Path(os.getenv("NEW_JOBS_CSV", DEFAULT_CSV)).expanduser()
