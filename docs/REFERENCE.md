@@ -211,6 +211,11 @@ stores them in `sponsorscan.db`.
 Use `--replace` when you want the jobs table to represent the latest full fetch.
 Run the same command again whenever you want refreshed postings.
 
+| Flag | Effect |
+|---|---|
+| `--providers workday` | Fetch only the named providers, comma-separated |
+| `--skip-providers workday` | Fetch every provider but these. GitHub's servers are refused by Workday, so a scheduled run there skips it and a home computer fetches it |
+
 ### Workday boards
 
 A Workday slug is `tenant/wdN/site`, read from the careers page URL:
@@ -252,6 +257,28 @@ The report defaults to locations anywhere in the United States. Pass
 
 The generated CSV is written in the current folder. It can be opened directly in
 Excel or imported into Google Sheets.
+
+### The new-jobs feed
+
+```powershell
+python sponsorscan.py feed --out data/jobs-boards.json
+```
+
+`feed` writes the postings dated today or yesterday, in the United States, as
+JSON for a jobs page; the website's daily list is built with it. It is not
+filtered by a profile. Each job carries its title, company, location, date and
+link, a role type for filter chips (`engineering`, `data`, `research`,
+`product`, `business` or `other`), whether the title is senior, the employer's
+H-1B and green card filing counts, and up to three flags read from the
+description: `citizens_only`, `clearance` and `no_sponsorship`. The description
+itself is not written out. Most boards give a date without a time, so "new" is
+a day, not 24 hours.
+
+| Flag | Effect |
+|---|---|
+| `--days 3` | Postings from today and up to 3 days back (default 1) |
+| `--writer workday` | Names the file in its header, when two runs each write half of a list |
+| `--companies path.yaml` | The board list whose `domain:` values become each job's logo domain |
 
 ## Building a profile
 

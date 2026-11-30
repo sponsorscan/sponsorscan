@@ -555,6 +555,31 @@ def test_discover_adds_to_out_when_it_exists(tmp_path, monkeypatch):
     assert ss.discover_base("companies.yaml", merge=False) == {}
 
 
+# ------------------------------------------------- fetch-jobs, some providers
+#
+# The website's list is built in two halves: GitHub's servers fetch every board
+# but Workday, which refuses them, and a home computer fetches Workday alone.
+
+@pytest.mark.parametrize("only, skip, fetched", [
+    (None, None, ["greenhouse/acme", "workday/acme/wd1/ext"]),
+    ("workday", None, ["workday/acme/wd1/ext"]),
+    (None, "workday", ["greenhouse/acme"]),
+    ("greenhouse,workday", "workday", ["greenhouse/acme"]),
+])
+def test_fetch_jobs_can_take_or_leave_providers(monkeypatch, tmp_path, only, skip, fetched):
+    import argparse
+    calls = []
+    monkeypatch.setattr(ss, "DB_PATH", str(tmp_path / "t.db"))
+    monkeypatch.setitem(ss.FETCHERS, "greenhouse", lambda slug, **k: calls.append(f"greenhouse/{slug}") or [])
+    monkeypatch.setitem(ss.FETCHERS, "workday", lambda slug, **k: calls.append(f"workday/{slug}") or [])
+    companies = tmp_path / "companies.yaml"
+    companies.write_text("companies:\n  greenhouse:\n    - {slug: acme}\n"
+                         "  workday:\n    - {slug: acme/wd1/ext}\n", encoding="utf-8")
+    ss.cmd_fetch_jobs(argparse.Namespace(companies=str(companies), replace=True, delay=0,
+                                         workday_days=2, providers=only, skip_providers=skip))
+    assert calls == fetched
+
+
 # --------------------------------------------------------- senior titles
 
 @pytest.mark.parametrize("title, senior", [
@@ -562,6 +587,10 @@ def test_discover_adds_to_out_when_it_exists(tmp_path, monkeypatch):
     ("Senior Associate", True),
     ("Program Manager Intern", False),
     ("Software Engineer", False),
+    # "Dir" is how some boards shorten Director (Amazon: "Dir, Software Delivery...").
+    ("Dir, Software Delivery and Business Operations", True),
+    ("Dir. of Engineering", True),
+    ("Direct Hire Software Engineer", False),
 ])
 def test_is_senior_title(title, senior):
     assert ss.is_senior_title(title) is senior

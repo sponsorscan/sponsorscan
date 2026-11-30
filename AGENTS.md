@@ -16,7 +16,8 @@ and a GitHub Actions schedule.
 
 | File | Role |
 |---|---|
-| `sponsorscan.py` | CLI: `load-lca`, `fetch-jobs`, `report`, `discover`, `setup`, `doctor`, `run`, `secrets` |
+| `sponsorscan.py` | CLI: `load-lca`, `fetch-jobs`, `report`, `feed`, `discover`, `setup`, `doctor`, `run`, `secrets` |
+| `jobs_feed.py` | `feed`: the day's new US postings as JSON for the website's jobs page |
 | `daily_run.py` | `run`: employer table, fetch, report, then each alert that is set up, in one command |
 | `alert_settings.py` | `secrets.env`, the owner-only file of alert settings that `secrets` writes and `run` reads |
 | `sponsor_daily_report.py` | Personalized report from a profile; writes the all-matches and new-jobs CSVs |

@@ -1160,8 +1160,16 @@ def cmd_fetch_jobs(args):
         print("  ! companies.yaml has a `feeds:` section. Feeds are no longer "
               "supported, so it is ignored; you can delete it.\n")
 
+    # --providers takes only the named providers and --skip-providers leaves some
+    # out: the website's list fetches Workday from a home connection and the rest
+    # from GitHub's servers, which Workday refuses.
+    only = {p.strip() for p in (getattr(args, "providers", None) or "").split(",") if p.strip()}
+    skip = {p.strip() for p in (getattr(args, "skip_providers", None) or "").split(",") if p.strip()}
+
     total, failed, refused_in_a_row, skipped = 0, [], 0, 0
     for provider, entries in (cfg.get("companies") or {}).items():
+        if (only and provider not in only) or provider in skip:
+            continue
         fetcher = FETCHERS.get(provider)
         if not fetcher:
             print(f"  ! unknown provider '{provider}', skipping")
@@ -1710,7 +1718,7 @@ SPONSOR_POSITIVE = [
 
 SENIOR_TITLE = re.compile(
     r"\b(senior|sr\.?|staff|principal|distinguished|lead|architect|manager|"
-    r"director|head of|vp|vice president|chief|fellow)\b", re.I)
+    r"director|dir\.?|head of|vp|vice president|chief|fellow)\b", re.I)
 
 ENTRY_TITLE = re.compile(
     r"\b(intern|internship|new ?grad|new graduate|university grad|recent grad|"
@@ -1796,6 +1804,23 @@ def spreadsheet_cell(value):
 def spreadsheet_rows(rows):
     """Each row of a CSV about to be written, with spreadsheet_cell applied."""
     return [{key: spreadsheet_cell(value) for key, value in row.items()} for row in rows]
+
+
+def cmd_feed(args):
+    """Write the day's new US postings as JSON, for a jobs page (jobs_feed.py)."""
+    import jobs_feed
+
+    con = connect()
+    try:
+        feed = jobs_feed.build(con, datetime.now(timezone.utc).date(),
+                               domains=jobs_feed.domains_from(args.companies),
+                               since_days=args.days, writer=args.writer)
+    finally:
+        con.close()
+    path = jobs_feed.write(feed, args.out)
+    companies = len({job["company"] for job in feed["jobs"]})
+    print(f"Wrote {len(feed['jobs'])} jobs at {companies} companies, posted since "
+          f"{feed['since']}, to {path.resolve()}")
 
 
 def cmd_report(args):
@@ -2027,7 +2052,21 @@ def main():
     b.add_argument("--workday-days", type=int, default=WORKDAY_MAX_AGE_DAYS,
                    help="Fetch Workday postings up to this many days old "
                         f"(default {WORKDAY_MAX_AGE_DAYS})")
+    b.add_argument("--providers", default=None,
+                   help="Fetch only these providers, comma-separated (for example workday)")
+    b.add_argument("--skip-providers", default=None,
+                   help="Leave these providers out, comma-separated (for example workday)")
     b.set_defaults(func=cmd_fetch_jobs)
+
+    fd = sub.add_parser("feed", help="Write the day's new US postings as JSON, for a jobs page")
+    fd.add_argument("--out", required=True, help="JSON file to write, such as data/jobs-boards.json")
+    fd.add_argument("--writer", default="boards",
+                    help="Names this file in its header, such as boards or workday")
+    fd.add_argument("--days", type=int, default=1,
+                    help="Postings from today and this many days back (default 1)")
+    fd.add_argument("--companies", default=default_companies(),
+                    help="Board list whose `domain:` values become each job's logo domain")
+    fd.set_defaults(func=cmd_feed)
 
     d = sub.add_parser("discover", help="Build companies.yaml from the DOL employer list")
     d.add_argument("--out", default="companies.yaml")
