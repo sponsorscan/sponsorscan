@@ -1,0 +1,141 @@
+"""`sponsorscan feed`: the day's new US postings as JSON, for a jobs page.
+
+`fetch-jobs` stores every open posting; this keeps the ones posted since
+yesterday (most boards give a date, not a time), in the US, and writes for each
+the fields a page lists. Three badges come from the description, read with the
+report's own work-authorization rules, but the description itself is never
+written out: the page links to the posting instead.
+
+Each employer's filing history uses the report's matching, so a board named
+"OpenAI" finds the filings of "OpenAI OpCo, LLC".
+
+The website builds its list in two halves, each written by its own run:
+GitHub's servers fetch every board but Workday (`fetch-jobs --skip-providers
+workday`) and a home computer fetches Workday alone (`--providers workday`).
+`--writer` names which half a file is.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import yaml
+
+import sponsor_daily_report as sdr
+import sponsorscan as ss
+
+# The page's filter chips. First match wins, so the order matters: Data & ML
+# means data and ML roles, not any title that mentions the topic ("Physical
+# Design Engineer, Machine Learning" is engineering), and an unmistakable
+# business title wins over an engineering word in it ("General Counsel,
+# Security" is legal).
+ROLE_TYPES = [
+    ("data", r"\bdata (?:scien|engineer|analyst|analytics|architect|platform)"
+             r"|machine learning (?:engineer|scientist)|\bml (?:engineer|scientist|ops)"
+             r"|\bmlops\b|\bai (?:engineer|scientist|researcher)|applied scientist"
+             r"|analytics (?:engineer|manager|lead)|statistician|business intelligence"),
+    ("research", r"\bresearch|\bscientist\b|post[ -]?doc|bioinformatic|computational"),
+    ("product", r"\bproduct (?:manager|owner|lead|director|marketing)|\bdesigner\b"
+                r"|\bux\b|\bui\b|program manager"),
+    ("business", r"counsel|attorney|legal|paralegal|\bsales\b|account (?:executive|manager)"
+                 r"|recruit|marketing"),
+    ("engineering", r"engineer|developer|software|devops|\bsre\b|reliability|security"
+                    r"|infrastructure|firmware|architect|\bqa\b|\btest\b|\bit\b"),
+    ("business", r"sales|account|marketing|finance|financial|accountant|legal|counsel"
+                 r"|attorney|recruit|talent|people|\bhr\b|operations|customer|success"
+                 r"|support|partner|business|strategy|analyst|manager|director"
+                 r"|coordinator|specialist|associate|administrative"),
+]
+_ROLE_RE = [(name, re.compile(pattern, re.I)) for name, pattern in ROLE_TYPES]
+
+# Each badge is one rule of the report's work-authorization check, run alone.
+BADGES = {"citizens_only": "reject_citizenship_required",
+          "clearance": "reject_clearance_roles",
+          "no_sponsorship": "reject_no_future_sponsorship"}
+
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def role_type(title) -> str:
+    return next((name for name, pattern in _ROLE_RE if pattern.search(title or "")), "other")
+
+
+def badges(text) -> list[str]:
+    """The badges a posting earns, in BADGES order."""
+    found = []
+    for badge, rule in BADGES.items():
+        # Every rule off but this one; an OPT profile, so the refusal to sponsor counts.
+        profile = {"work_authorization": "opt",
+                   **{flag: flag == rule for flag in sdr.AUTHORIZATION_CHECKS}}
+        if sdr.authorization_conflict(text, profile):
+            found.append(badge)
+    return found
+
+
+def _filing_history(con):
+    """A lookup from a company's normalized name to (H-1B certified, green card certified)."""
+    index = ss.load_employer_index(con)
+    keys = list(index)
+    perm = dict(con.execute("SELECT employer_norm, perm_certified FROM employers"))
+    cutoff = 90 if ss.HAVE_RAPIDFUZZ else 0
+    cache = {}
+
+    def lookup(name):
+        if name not in cache:
+            key, _ = ss.match_employer(name, index, keys, cutoff) if name else (None, 0)
+            cache[name] = ((index.get(key) or {}).get("certified") or 0, perm.get(key) or 0)
+        return cache[name]
+    return lookup
+
+
+def build(con, today, domains=None, since_days=1, writer="boards") -> dict:
+    """The feed for postings dated `since_days` before `today` or later."""
+    since = (today - timedelta(days=since_days)).isoformat()
+    history = _filing_history(con)
+    domains = domains or {}
+    has_lca_name = "lca_name" in {r[1] for r in con.execute("PRAGMA table_info(jobs)")}
+    rows = con.execute(
+        "SELECT job_key, source, company, company_norm, title, location, url, posted, "
+        "description, " + ("lca_name" if has_lca_name else "NULL") + " FROM jobs")
+    jobs, seen = [], set()
+    for key, source, company, company_norm, title, location, url, posted, description, lca_name in rows:
+        day = (posted or "")[:10]
+        if key in seen or not _DATE.fullmatch(day) or day < since:
+            continue
+        if sdr.location_verdict(location) == "non_us":
+            continue
+        seen.add(key)
+        h1b, green_card = history(ss.norm_employer(lca_name) if lca_name else company_norm)
+        jobs.append({
+            "title": title or "", "company": company or "", "domain": domains.get(company),
+            "location": location or "", "posted": day, "url": url or "", "source": source,
+            "role": role_type(title), "senior": ss.is_senior_title(title),
+            "flags": badges(f"{title}\n{description or ''}"),
+            "h1b": h1b, "green_card": green_card,
+        })
+    # Newest first, then the employers with the most filings.
+    jobs.sort(key=lambda job: (job["posted"], job["h1b"]), reverse=True)
+    built = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    return {"version": 1, "built": built, "writer": writer, "since": since, "jobs": jobs}
+
+
+def domains_from(companies_path) -> dict:
+    """Each board's display name to the `domain:` its entry gives, for logos."""
+    cfg = yaml.safe_load(Path(companies_path).read_text(encoding="utf-8")) or {}
+    return {entry["name"]: entry["domain"]
+            for entries in (cfg.get("companies") or {}).values() for entry in entries or []
+            if isinstance(entry, dict) and entry.get("name") and entry.get("domain")}
+
+
+def write(feed, out) -> Path:
+    """Write the feed whole, so a page never reads a half-written file."""
+    path = Path(out)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(feed, ensure_ascii=False, separators=(",", ":")),
+                         encoding="utf-8")
+    os.replace(temporary, path)
+    return path
