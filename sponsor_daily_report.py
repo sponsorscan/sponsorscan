@@ -732,6 +732,24 @@ NON_US_CITIES = {
     "wellington",
 }
 
+# Countries whose two-letter codes are also states' (India's IN is Indiana's,
+# Canada's CA is California's), with their cities from the list above. Boards
+# write "IN - Bangalore" and "Toronto, ON, CA", and the city says which is
+# meant, so "Dublin, CA" and "Athens, GA" stay states.
+SHARED_CODE_CITIES = {
+    "ca": {"toronto", "vancouver", "montreal", "ottawa", "calgary", "edmonton",
+           "winnipeg", "quebec city", "halifax"},
+    "in": {"bangalore", "bengaluru", "hyderabad", "pune", "chennai", "mumbai",
+           "delhi", "new delhi", "gurgaon", "gurugram", "noida", "kolkata",
+           "ahmedabad", "kochi", "trivandrum", "chandigarh", "jaipur"},
+    "de": {"berlin", "munich", "hamburg", "frankfurt", "cologne", "stuttgart"},
+    "il": {"tel aviv", "tel aviv-yafo", "herzliya", "haifa", "jerusalem"},
+    "id": {"jakarta"},
+    "ar": {"buenos aires"},
+    "co": {"bogota", "medellin"},
+    "ma": {"casablanca"},
+}
+
 # Regions that are not the US but read as "remote-friendly".
 NON_US_REGIONS = {
     "europe", "emea", "apac", "latam", "asia", "africa", "middle east",
@@ -789,6 +807,10 @@ _STATE_CODE_TAIL = re.compile(r"\b([a-z]{2})\b\.?\s*(?:\d{5}(?:-\d{4})?)?$")
 
 _LOCATION_SPLIT = re.compile(r"[,/|;]|\s+-\s+|–|\bor\b|\band\b")
 
+# The places a posting lists, each with its own city and code: "Toronto, ON;
+# Fresno, CA" lists two, and the CA is Fresno's.
+_LISTING_SPLIT = re.compile(r"[;|/]|\bor\b|\band\b")
+
 
 # A state name ending a segment: "Seattle, Washington", "New York". Anchored
 # to the end, so "Oregon-adjacent" is not Oregon.
@@ -825,9 +847,15 @@ def location_verdict(location):
         return "unclear"
     if US_EXPLICIT_RE.search(loc):
         return "us"
-    segments = [s.strip().rstrip(".") for s in _LOCATION_SPLIT.split(loc)]
-    if any(_segment_is_us(s) for s in segments if s):
-        return "us"
+    # A bare code is the country's, not the state's, beside one of that
+    # country's cities in the same listed place: "IN - Bangalore" is India,
+    # "Indianapolis, IN" Indiana.
+    for place in _LISTING_SPLIT.split(loc):
+        segments = [s.strip().rstrip(".") for s in _LOCATION_SPLIT.split(place)]
+        named = set(segments)
+        if any(_segment_is_us(s) for s in segments
+               if s and not named & SHARED_CODE_CITIES.get(s, set())):
+            return "us"
     # Before the foreign check, so "New York City or London" is a US option.
     # Not when the same place also names somewhere abroad: "Hyderabad - Phoenix
     # Aquila" is a building in Hyderabad.
