@@ -284,19 +284,27 @@ def test_us_places_with_foreign_names_stay_us(location):
     "Munich, DE",
     "IL - Tel Aviv",
     "ID - Jakarta",
+    "Bangalore, IN; Pune, IN",
 ])
 def test_country_codes_shared_with_states_are_read_by_their_city(location):
     assert sdr.location_verdict(location) == "non_us"
 
 
-# The same codes beside a city outside that country are still the state.
+# The same codes beside a city outside that country are still the state, even
+# a city abroad that is not in it (Dublin, Delhi) or one listed in another place
+# of the same posting (Toronto).
 @pytest.mark.parametrize("location", [
+    "Los Angeles, CA",
     "Dublin, CA",
+    "Delhi, CA",
     "CA - San Francisco",
     "New Lebanon, IN",
     "Indianapolis, IN",
     "Berlin, MD",
     "Dublin, CA; San Francisco, CA",
+    "Toronto, ON; Pleasanton, CA",
+    "Vancouver, BC / Fresno, CA",
+    "Pune, IN; Carmel, IN",
 ])
 def test_shared_codes_beside_other_cities_stay_states(location):
     assert sdr.location_verdict(location) == "us"
