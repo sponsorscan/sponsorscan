@@ -269,9 +269,10 @@ JSON for a jobs page; the website's daily list is built with it. It is not
 filtered by a profile. Each job carries its title, company, location, date and
 link, a role type for filter chips (`engineering`, `data`, `research`,
 `product`, `business` or `other`), whether the title is senior, the employer's
-H-1B and green card filing counts, and up to three flags read from the
-description: `citizens_only`, `clearance` and `no_sponsorship`. The description
-itself is not written out. Most boards give a date without a time, so "new" is
+H-1B and green card filing counts, up to three flags read from the
+description (`citizens_only`, `clearance` and `no_sponsorship`), and `years`:
+the most experience the description requires, read as the report reads it, or
+`null` when it states none. The description itself is not written out. Most boards give a date without a time, so "new" is
 a day, not 24 hours. The file has one job per line, so a list committed to a
 repository several times a day changes only by the jobs that changed.
 

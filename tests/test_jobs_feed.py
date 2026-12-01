@@ -117,8 +117,22 @@ def test_each_job_carries_what_the_page_shows(monkeypatch, tmp_path):
     assert job == {"title": "Senior Software Engineer, Payments", "company": "Acme",
                    "domain": "acme.com", "location": "Austin, TX", "posted": "2026-11-30",
                    "url": "https://example.com/lead", "source": "greenhouse",
-                   "role": "engineering", "senior": True, "flags": [],
+                   "role": "engineering", "senior": True, "flags": [], "years": None,
                    "h1b": 40, "green_card": 12}
+
+
+def test_years_is_the_strictest_experience_the_description_requires(monkeypatch, tmp_path):
+    # The report's own reading: a preferred figure is no requirement, and of several
+    # requirements the highest is the bar. None when the posting states no years.
+    con = _db(monkeypatch, tmp_path)
+    _job(con, "range", "Software Engineer", description="1-2 years of relevant professional experience.")
+    _job(con, "zero", "Software Engineer", description="0 years of experience required.")
+    _job(con, "strictest", "Software Engineer",
+         description="2+ years of experience with Python.\nMinimum 5 years of industry experience required.")
+    _job(con, "preferred", "Software Engineer", description="3+ years of experience preferred.")
+    _job(con, "unstated", "Software Engineer", description="Build things in Python.")
+    years = {j["url"].rsplit("/", 1)[1]: j["years"] for j in jobs_feed.build(con, TODAY)["jobs"]}
+    assert years == {"range": 1, "zero": 0, "strictest": 5, "preferred": None, "unstated": None}
 
 
 def test_all_lists_every_open_us_posting(monkeypatch, tmp_path):
