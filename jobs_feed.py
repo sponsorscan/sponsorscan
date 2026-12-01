@@ -78,6 +78,16 @@ def badges(text) -> list[str]:
     return found
 
 
+def years_required(description):
+    """The most experience the posting requires, in years, or None when it states none.
+
+    The report's reading of the description: preferred figures and the employer's
+    own history are not requirements, and of several the highest is the bar.
+    """
+    return max((minimum for minimum, _ in sdr.iter_experience_requirements(description)),
+               default=None)
+
+
 def _filing_history(con):
     """A lookup from a company's normalized name to (H-1B certified, green card certified)."""
     index = ss.load_employer_index(con)
@@ -121,6 +131,7 @@ def build(con, today, domains=None, since_days=1, writer="boards") -> dict:
             "location": location or "", "posted": day, "url": url or "", "source": source,
             "role": role_type(title), "senior": ss.is_senior_title(title),
             "flags": badges(f"{title}\n{description or ''}"),
+            "years": years_required(description),
             "h1b": h1b, "green_card": green_card,
         })
     # Newest first (undated last), then the employers with the most filings.
