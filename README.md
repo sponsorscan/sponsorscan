@@ -201,7 +201,8 @@ Each one is optional, and each skips itself until it is set up.
 Issues and pull requests are welcome, including new company boards for
 `companies.yaml`. Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull
 request. Report security issues privately, as [SECURITY.md](SECURITY.md)
-describes.
+describes. For questions, or anything you would rather not post publicly, email
+[support@sponsorscan.org](mailto:support@sponsorscan.org).
 
 <br>
 
