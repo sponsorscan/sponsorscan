@@ -18,6 +18,10 @@ The command starts a local server and opens http://127.0.0.1:8765. Keep its
 terminal open while using the dashboard. Press Ctrl+C to stop. Application
 records remain on disk after shutdown and are restored the next time you run it.
 
+In a terminal it first prints the SponsorScan logo and name, drawn in dots.
+Set `NO_COLOR=1` to print them without color. When the output goes to a file
+or another program, it prints only the plain address and data folder lines.
+
 On Windows, you can also run the virtual environment's interpreter directly:
 
 ```powershell

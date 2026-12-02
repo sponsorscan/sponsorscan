@@ -957,6 +957,17 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.send(503, {"error": "Could not save local data. Check available disk space and folder permissions."})
 
 
+def announce(url, workspace, stream=None):
+    """Say where the dashboard is: under the banner on a terminal, plain lines elsewhere."""
+    import banner
+
+    stream = sys.stdout if stream is None else stream
+    footer = "Press Ctrl+C to stop."
+    if not banner.show([("Dashboard", url), ("Data", workspace)], footer=footer, stream=stream):
+        print(f"SponsorScan dashboard: {url}\nLocal data: {workspace}\n{footer}",
+              file=stream, flush=True)
+
+
 def run_dashboard(args):
     profile_path = args.profile
     if not profile_path and not (Path(args.workspace) / "profile.json").exists():
@@ -971,7 +982,7 @@ def run_dashboard(args):
     except (OSError, ValueError) as exc:
         raise SystemExit(f"Could not start the dashboard: {exc}. Check the profile, folder, or choose another --port.")
     url = f"http://127.0.0.1:{server.server_port}"
-    print(f"SponsorScan dashboard: {url}\nLocal data: {app.workspace}\nPress Ctrl+C to stop.", flush=True)
+    announce(url, app.workspace)
     if not args.no_browser:
         webbrowser.open(url)
     try:

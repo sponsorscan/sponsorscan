@@ -581,3 +581,13 @@ def test_dashboard_reads_the_shipped_company_list_from_another_folder(tmp_path, 
         assert app.companies == shipped
     finally:
         app.close()
+
+
+def test_startup_lines_stay_plain_when_piped():
+    # Logs and scripts read these lines; the banner never reaches them.
+    from local_dashboard import announce
+
+    out = io.StringIO()
+    announce("http://127.0.0.1:8765", "/data/ws", stream=out)
+    assert out.getvalue() == ("SponsorScan dashboard: http://127.0.0.1:8765\n"
+                              "Local data: /data/ws\nPress Ctrl+C to stop.\n")
