@@ -24,9 +24,11 @@ and a GitHub Actions schedule.
 | `onboarding.py` | The `setup` wizard and `doctor` checks |
 | `profile_loader.py` | Loads and validates profile JSON, and flags settings that contradict the work authorization |
 | `skill_patterns.py` | The skill vocabulary the report scores with and the wizard checks names against |
+| `banner.py` | The braille logo and name that `dashboard` and `setup` print on a terminal; piped output gets plain lines |
 | `scripts/send_job_email.py` | Emails new jobs through Gmail. `--check` tests the login |
 | `scripts/send_telegram.py` | Messages new jobs to Telegram. `--find-chat` prints the chat ID, `--check` tests the bot |
 | `scripts/update_google_sheet.py` | Copies both CSVs into a Google Sheet. `--check` tests access |
+| `scripts/make_banner.py` | Redraws `banner.py`'s art from the logo. A developer tool that needs Pillow |
 | `workflows/sponsorscan.example.yml` | GitHub Actions template; copy into `.github/workflows/` |
 | `docs/` | Human guides. `REFERENCE.md` documents every flag |
 | `install.sh`, `install.ps1` | One-line installers into `~/.sponsorscan`; see `docs/REFERENCE.md#installed-copy` |

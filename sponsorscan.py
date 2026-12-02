@@ -1922,8 +1922,11 @@ def cmd_report(args):
 
 def cmd_setup(args):
     """Ask a few questions and write a valid profile."""
+    import banner
     import onboarding
 
+    if banner.show():
+        print()
     print("This writes a candidate profile. Blank answers take the default.\n")
     try:
         path = onboarding.run_setup(onboarding.console_ask,
