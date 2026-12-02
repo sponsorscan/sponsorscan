@@ -1,7 +1,7 @@
 #!/bin/sh
 # The `sponsorscan` command of an installed copy, copied into bin/ by install.sh.
 #
-# It runs SponsorScan from the install folder, so the database, profiles and
+# It runs sponsorscan from the install folder, so the database, profiles and
 # reports live there whichever folder it is started from. Once a day it lets
 # the updater prepare a newer commit of main in app.next/, which it swaps in
 # here, after Python has exited. The updater runs from its own copy in bin/,
@@ -23,7 +23,7 @@ swap() {
   mv app app.previous || return 0
   if mv app.next app; then
     [ ! -f app/updater.py ] || cp app/updater.py "$UPDATER"
-    echo "Updated SponsorScan to $(short app)."
+    echo "Updated sponsorscan to $(short app)."
   else
     mv app.previous app
   fi
@@ -36,7 +36,7 @@ case "${1:-}" in
       "$PY" "$UPDATER" skip "$(cat app/.sponsorscan-commit)"
       rm -rf app.undone
       { mv app app.undone && mv app.previous app && rm -rf app.undone; } || exit 1
-      echo "Back on $(short app). SponsorScan skips the version you undid and updates again when a newer one lands."
+      echo "Back on $(short app). sponsorscan skips the version you undid and updates again when a newer one lands."
       exit 0
     fi
     "$PY" "$UPDATER" check --force || exit 1
@@ -44,7 +44,7 @@ case "${1:-}" in
     exit 0
     ;;
   uninstall)
-    printf 'Remove SponsorScan from %s? [y/N] ' "$SPONSORSCAN_HOME"
+    printf 'Remove sponsorscan from %s? [y/N] ' "$SPONSORSCAN_HOME"
     read -r answer
     case "$answer" in [yY]*) ;; *) echo "Nothing was removed."; exit 0 ;; esac
     printf 'Delete your data too (database, profiles, reports)? [y/N] '
@@ -54,15 +54,15 @@ case "${1:-}" in
       *) "$PY" "$UPDATER" keep-data "$HOME/sponsorscan-data" || exit 1 ;;
     esac
     for rc in "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.profile"; do
-      if [ -f "$rc" ] && grep -q '# added by SponsorScan' "$rc"; then
+      if [ -f "$rc" ] && grep -qi '# added by sponsorscan' "$rc"; then
         # cat into the file, not mv, so a symlinked dotfile stays a symlink.
-        grep -v '# added by SponsorScan' "$rc" > "$rc.sponsorscan" && cat "$rc.sponsorscan" > "$rc"
+        grep -vi '# added by sponsorscan' "$rc" > "$rc.sponsorscan" && cat "$rc.sponsorscan" > "$rc"
         rm -f "$rc.sponsorscan"
       fi
     done
     rm -f "$HOME/.config/fish/conf.d/sponsorscan.fish"
     cd "$HOME" && rm -rf "$SPONSORSCAN_HOME"
-    echo "SponsorScan is uninstalled. Open a new terminal to drop it from PATH."
+    echo "sponsorscan is uninstalled. Open a new terminal to drop it from PATH."
     exit 0
     ;;
 esac

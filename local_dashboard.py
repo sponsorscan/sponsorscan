@@ -1,4 +1,4 @@
-"""Local, single-user dashboard for SponsorScan.
+"""Local, single-user dashboard for sponsorscan.
 
 SPONSORSCAN_DB selects the existing job database unless --db is supplied.
 Private profile and application data live in --workspace, never in static assets.
@@ -142,7 +142,7 @@ LOGO_TYPES = {"png": "image/png", "jpg": "image/jpeg", "gif": "image/gif",
               "webp": "image/webp", "ico": "image/x-icon", "svg": "image/svg+xml"}
 LOGO_MAX_BYTES = 512 * 1024
 LOGO_RETRY_SECONDS = 7 * 24 * 3600  # a site without a usable icon is asked again weekly
-LOGO_AGENT = "Mozilla/5.0 (compatible; SponsorScan dashboard)"
+LOGO_AGENT = "Mozilla/5.0 (compatible; sponsorscan dashboard)"
 DOMAIN_RE = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 
 
@@ -964,7 +964,7 @@ def announce(url, workspace, stream=None):
     stream = sys.stdout if stream is None else stream
     footer = "Press Ctrl+C to stop."
     if not banner.show([("Dashboard", url), ("Data", workspace)], footer=footer, stream=stream):
-        print(f"SponsorScan dashboard: {url}\nLocal data: {workspace}\n{footer}",
+        print(f"sponsorscan dashboard: {url}\nLocal data: {workspace}\n{footer}",
               file=stream, flush=True)
 
 

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#ffffff">
-  <title>SponsorScan | Your workspace</title>
+  <title>sponsorscan | Your workspace</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMiAzMiI+PHJlY3Qgd2lkdGg9IjMyIiBoZWlnaHQ9IjMyIiByeD0iNyIgZmlsbD0iIzExMSIvPjxnIGZpbGw9Im5vbmUiIHN0cm9rZT0id2hpdGUiIHN0cm9rZS13aWR0aD0iMiI+PHJlY3QgeD0iNyIgeT0iMTEiIHdpZHRoPSIxOCIgaGVpZ2h0PSIxNSIgcng9IjIiLz48cGF0aCBkPSJNMTIgMTFWN2g4djRNNyAxN2gxOCIvPjwvZz48L3N2Zz4=">
   <link rel="preload" href="/hanken-grotesk.ttf" as="font" type="font/ttf" crossorigin>
   <link rel="stylesheet" href="/style.css">
@@ -63,7 +63,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="appbar">
   <div class="appbar-inner">
-    <a class="brand" href="#matches" aria-label="SponsorScan home"><svg class="brand-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="7" width="18" height="14" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12h7m4 0h7"/><rect x="10" y="10" width="4" height="4" rx="1"/></svg><span>sponsorscan.</span></a>
+    <a class="brand" href="#matches" aria-label="sponsorscan home"><svg class="brand-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="7" width="18" height="14" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12h7m4 0h7"/><rect x="10" y="10" width="4" height="4" rx="1"/></svg><span>sponsorscan.</span></a>
     <nav aria-label="Workspace">
       <a href="#matches" data-view="matches"><span>Matches</span><span class="count" id="nav-matches"></span></a>
       <a href="#applications" data-view="applications"><span>Applications</span><span class="count" id="nav-applications"></span></a>
@@ -127,7 +127,7 @@
       <div id="integrations-list" class="integrations-list"><p class="loading">Loading setup steps...</p></div>
     </section>
     <section id="view-profile" class="view" hidden aria-labelledby="profile-title">
-      <div class="page-heading"><div><h1 id="profile-title">Make this search yours.</h1><p id="profile-intro">A few details to help SponsorScan find relevant roles. Everything is saved on this computer.</p></div></div>
+      <div class="page-heading"><div><h1 id="profile-title">Make this search yours.</h1><p id="profile-intro">A few details to help sponsorscan find relevant roles. Everything is saved on this computer.</p></div></div>
       <form id="profile-form" class="profile-form" novalidate>
         <ol id="setup-steps" class="setup-steps" aria-label="Profile setup progress">
           <li><button type="button" data-step="0" aria-current="step" disabled><span>1</span> About you</button></li>
@@ -232,7 +232,7 @@
     <div class="form-footer"><button class="button" type="submit">Save changes</button><p id="detail-save-status" role="status"></p><button id="remove-application" type="button" class="text-button remove-link" hidden>Remove from applications</button></div>
   </form>
 </dialog>
-<dialog id="manual-dialog" aria-labelledby="manual-title"><div class="dialog-body"><button id="close-manual" type="button" class="close icon-button" aria-label="Close add application"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button><h2 id="manual-title">Add an application</h2><p class="muted">Track a job you found outside SponsorScan.</p><form id="manual-form"><label>Company<input name="company" maxlength="200" required></label><label>Job title<input name="title" maxlength="200" required></label><label>Posting URL (optional)<input name="url" type="url" maxlength="4096" placeholder="https://..."></label><label>Status<select name="status"><option value="applied">Applied</option><option value="saved">Saved</option><option value="interview">Interviewing</option><option value="offer">Offer</option><option value="rejected">Rejected</option></select></label><label>Notes<textarea name="notes" maxlength="10000" rows="3"></textarea></label><button class="button" type="submit">Add application</button><p id="manual-save-status" role="status"></p></form></div></dialog>
-<noscript><p class="noscript">JavaScript is required for this local dashboard. The existing SponsorScan CLI still works without it.</p></noscript>
+<dialog id="manual-dialog" aria-labelledby="manual-title"><div class="dialog-body"><button id="close-manual" type="button" class="close icon-button" aria-label="Close add application"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button><h2 id="manual-title">Add an application</h2><p class="muted">Track a job you found outside sponsorscan.</p><form id="manual-form"><label>Company<input name="company" maxlength="200" required></label><label>Job title<input name="title" maxlength="200" required></label><label>Posting URL (optional)<input name="url" type="url" maxlength="4096" placeholder="https://..."></label><label>Status<select name="status"><option value="applied">Applied</option><option value="saved">Saved</option><option value="interview">Interviewing</option><option value="offer">Offer</option><option value="rejected">Rejected</option></select></label><label>Notes<textarea name="notes" maxlength="10000" rows="3"></textarea></label><button class="button" type="submit">Add application</button><p id="manual-save-status" role="status"></p></form></div></dialog>
+<noscript><p class="noscript">JavaScript is required for this local dashboard. The existing sponsorscan CLI still works without it.</p></noscript>
 </body>
 </html>

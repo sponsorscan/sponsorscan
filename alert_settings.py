@@ -42,7 +42,7 @@ ALERTS = {
                ("GOOGLE_SERVICE_ACCOUNT_JSON", "GOOGLE_SPREADSHEET_ID")),
 }
 
-HEADER = ("# SponsorScan alert settings, written by `sponsorscan secrets`.\n"
+HEADER = ("# sponsorscan alert settings, written by `sponsorscan secrets`.\n"
           "# Readable by you only. Do not share this file or commit it.\n")
 
 

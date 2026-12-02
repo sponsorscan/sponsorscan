@@ -1,6 +1,6 @@
 # Email Notification Setup
 
-This guide explains how to send SponsorScan email notifications when a report
+This guide explains how to send sponsorscan email notifications when a report
 contains newly discovered jobs.
 
 The email integration is optional. It should run after the personalized report
@@ -24,7 +24,7 @@ Do not use your normal Gmail password in GitHub Actions.
 ## 2. Create a Gmail App Password
 
 Gmail does not accept your normal password from a script. It needs an App
-Password: a separate 16-letter password that only SponsorScan uses, and that
+Password: a separate 16-letter password that only sponsorscan uses, and that
 you can delete at any time without changing your real password.
 
 Open each link below in a browser signed in to the Gmail account that will
@@ -44,7 +44,7 @@ Open https://myaccount.google.com/signinoptions/twosv
 
 Open https://myaccount.google.com/apppasswords
 
-1. In the **App name** box, type `SponsorScan` and click **Create**.
+1. In the **App name** box, type `sponsorscan` and click **Create**.
 2. A box titled **Generated app password** shows 16 letters in four groups,
    like `abcd efgh ijkl mnop`. The spaces do not matter.
 3. Copy them now. Google never shows them again. If you lose them, delete this
@@ -67,7 +67,7 @@ worked.
 
 ## 3. Add GitHub Actions secrets
 
-Skip this section unless SponsorScan will run on a schedule through GitHub
+Skip this section unless sponsorscan will run on a schedule through GitHub
 Actions.
 
 Use your own copy of the repository on GitHub, the one the workflow runs in,
@@ -129,7 +129,7 @@ until all three secrets exist:
     GMAIL_ADDRESS: ${{ secrets.GMAIL_ADDRESS }}
     GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
     NOTIFICATION_EMAIL: ${{ secrets.NOTIFICATION_EMAIL }}
-    EMAIL_SUBJECT_PREFIX: SponsorScan
+    EMAIL_SUBJECT_PREFIX: sponsorscan
   run: python scripts/send_job_email.py
 ```
 
@@ -208,7 +208,7 @@ messages.
 
 ## 7. Test through GitHub Actions
 
-Open the repository's Actions tab and manually run the SponsorScan workflow.
+Open the repository's Actions tab and manually run the sponsorscan workflow.
 
 Verify:
 
@@ -238,7 +238,7 @@ scan and link back to the original posting.
 
 ## 9. Multiple profiles
 
-When running SponsorScan for multiple users, each profile should have its own:
+When running sponsorscan for multiple users, each profile should have its own:
 
 - new-jobs CSV;
 - recipient address;

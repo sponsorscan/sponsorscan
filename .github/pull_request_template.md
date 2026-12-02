@@ -1,6 +1,6 @@
 ## What does this PR do?
 
-<!-- What changes for someone using SponsorScan, in 1-3 sentences. Then the why:
+<!-- What changes for someone using sponsorscan, in 1-3 sentences. Then the why:
      what was wrong, or what was missing. -->
 
 ## Related issue

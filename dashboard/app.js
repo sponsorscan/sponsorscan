@@ -654,7 +654,7 @@ function renderFit(job) {
   if (missing.length) {
     $('#fit-missing').append(node('strong', '', 'The posting also asks for '), document.createTextNode(`${missing.join(', ')}${more > 0 ? ` and ${more} more` : ''}. `),
       document.createTextNode('These are not in your profile, so they add no points. Add the ones you have in Profile.'));
-  } else $('#fit-missing').textContent = 'The posting asks for no other skills SponsorScan recognizes.';
+  } else $('#fit-missing').textContent = 'The posting asks for no other skills sponsorscan recognizes.';
 }
 
 function showJob(job) {
@@ -687,7 +687,7 @@ function showJob(job) {
 
 function profileHeading() {
   $('#profile-title').textContent = boot.profile ? 'Profile' : 'Make this search yours.';
-  $('#profile-intro').textContent = boot.profile ? 'Adjust your search as it changes. Existing exports and advanced settings stay with this profile.' : 'A few details to help SponsorScan find relevant roles. Everything is saved on this computer.';
+  $('#profile-intro').textContent = boot.profile ? 'Adjust your search as it changes. Existing exports and advanced settings stay with this profile.' : 'A few details to help sponsorscan find relevant roles. Everything is saved on this computer.';
 }
 
 function fillProfile(step = 0) {
@@ -982,7 +982,7 @@ function sectionCard(section, open) {
     item.append(content);
     steps.append(item);
   });
-  body.append(steps, node('p', 'integration-guide', `Full guide: ${section.guide} in your SponsorScan folder.`));
+  body.append(steps, node('p', 'integration-guide', `Full guide: ${section.guide} in your sponsorscan folder.`));
   card.append(body);
   return card;
 }

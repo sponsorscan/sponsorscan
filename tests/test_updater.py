@@ -116,7 +116,7 @@ def test_uninstall_keeps_only_the_users_files(home):
 
 def test_uninstall_does_not_keep_the_saved_passwords(home):
     # secrets.env holds a Gmail App Password and a bot token; it goes with the
-    # install folder instead of outliving SponsorScan in the kept data.
+    # install folder instead of outliving sponsorscan in the kept data.
     (home / "sponsorscan.db").write_text("db")
     (home / "secrets.env").write_text("GMAIL_APP_PASSWORD=x\n")
     dest = updater.keep_data(home, home.parent / f"kept-{home.name}")

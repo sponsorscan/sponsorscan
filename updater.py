@@ -1,6 +1,6 @@
-"""Keep an installed copy of SponsorScan current with main.
+"""Keep an installed copy of sponsorscan current with main.
 
-install.sh and install.ps1 install SponsorScan into one folder
+install.sh and install.ps1 install sponsorscan into one folder
 (docs/REFERENCE.md#installed-copy):
 
     bin/            the `sponsorscan` command, uv, and a copy of this file
@@ -178,7 +178,7 @@ def check(home: Path, force: bool = False, now: float | None = None, fetch=None,
     except Exception as exc:  # any failure leaves the installed copy as it was
         shutil.rmtree(nxt, ignore_errors=True)
         if force:
-            print(f"SponsorScan could not update: {exc}. Check your connection and run "
+            print(f"sponsorscan could not update: {exc}. Check your connection and run "
                   "`sponsorscan update` again.", file=sys.stderr)
         return "failed", None
 
@@ -203,7 +203,7 @@ def keep_data(home: Path, dest: Path) -> Path:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="Keep an installed SponsorScan current.")
+    parser = argparse.ArgumentParser(description="Keep an installed sponsorscan current.")
     sub = parser.add_subparsers(dest="cmd", required=True)
     check_cmd = sub.add_parser("check", help="Prepare app.next/ when main has moved on")
     check_cmd.add_argument("--force", action="store_true", help="Check now, not once a day")
@@ -222,9 +222,9 @@ def main(argv=None) -> int:
         return 0
     status, sha = check(home, force=args.force)
     if args.force and status == "up to date":
-        print(f"SponsorScan is up to date ({sha[:7]}).")
+        print(f"sponsorscan is up to date ({sha[:7]}).")
     elif args.force and status == "skipped":
-        print(f"main is still on {sha[:7]}, the version you undid. SponsorScan will update "
+        print(f"main is still on {sha[:7]}, the version you undid. sponsorscan will update "
               "when a newer one lands.")
     return 1 if args.force and status == "failed" else 0
 

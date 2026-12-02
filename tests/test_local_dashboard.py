@@ -589,5 +589,5 @@ def test_startup_lines_stay_plain_when_piped():
 
     out = io.StringIO()
     announce("http://127.0.0.1:8765", "/data/ws", stream=out)
-    assert out.getvalue() == ("SponsorScan dashboard: http://127.0.0.1:8765\n"
+    assert out.getvalue() == ("sponsorscan dashboard: http://127.0.0.1:8765\n"
                               "Local data: /data/ws\nPress Ctrl+C to stop.\n")

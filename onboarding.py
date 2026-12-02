@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Onboarding support for SponsorScan: the `doctor` checks and the `setup` wizard.
+Onboarding support for sponsorscan: the `doctor` checks and the `setup` wizard.
 
 The pipeline's usual failure is silence. Every stage is long-running and cached,
 so a misconfiguration surfaces as an empty CSV rather than an error, and a user
@@ -663,7 +663,7 @@ def setup_sections(profile, profile_path, windows=False, db_path=None) -> list[d
               "commands": [*_shell_lines([("TELEGRAM_BOT_TOKEN", None)], windows),
                            "python scripts/send_telegram.py --find-chat"]},
              {"title": "Check, then send a test message", "notes": [
-                 "Use the number it printed. A \"SponsorScan is connected\" message should arrive."],
+                 "Use the number it printed. A \"sponsorscan is connected\" message should arrive."],
               "commands": [*_shell_lines([("TELEGRAM_CHAT_ID", "<the number it printed>")], windows),
                            "python scripts/send_telegram.py --check",
                            "python scripts/send_telegram.py --test"]},
@@ -675,7 +675,7 @@ def setup_sections(profile, profile_path, windows=False, db_path=None) -> list[d
          "summary": "New matches in your inbox, sent from your own Gmail account.",
          "intro": [
              ("Gmail does not accept your normal password from a script. It needs an App "
-              "Password: a separate 16-letter password that only SponsorScan uses."),
+              "Password: a separate 16-letter password that only sponsorscan uses."),
              ("Before you start: open each link in a browser signed in to the Gmail account "
               "that will SEND the alerts. Your profile picture at the top right of each page "
               "shows which account is active; click it to switch.")],
@@ -688,7 +688,7 @@ def setup_sections(profile, profile_path, windows=False, db_path=None) -> list[d
                    "Google asks for a phone number and texts it a code.")]},
              {"title": "Create the App Password",
               "link": "https://myaccount.google.com/apppasswords", "notes": [
-                  'In the "App name" box, type SponsorScan and click Create.',
+                  'In the "App name" box, type sponsorscan and click Create.',
                   ('A box titled "Generated app password" shows 16 letters in four groups, '
                    "like: abcd efgh ijkl mnop"),
                   ("Copy them now. Google never shows them again. If you lose them, delete "
@@ -713,7 +713,7 @@ def setup_sections(profile, profile_path, windows=False, db_path=None) -> list[d
         {"id": "sheets", "title": "Google Sheet", "guide": "docs/GOOGLE_SHEETS_SETUP.md",
          "summary": "Every match copied into a spreadsheet you can sort and share.",
          "intro": [
-             ("SponsorScan writes to the sheet as a service account: a robot Google account "
+             ("sponsorscan writes to the sheet as a service account: a robot Google account "
               "you create, then share the sheet with. It is free; no billing account or "
               "credit card is needed."),
              ("Before you start: use a personal Google account. Work and school accounts "
@@ -721,24 +721,24 @@ def setup_sections(profile, profile_path, windows=False, db_path=None) -> list[d
               "page shows which account is active; click it to switch.")],
          "steps": [
              {"title": "Install the Google client libraries",
-              "notes": ["Run this in your SponsorScan terminal."],
+              "notes": ["Run this in your sponsorscan terminal."],
               "commands": ["pip install -r requirements-sheets.txt"]},
              {"title": "Create a Google Cloud project",
               "link": "https://console.cloud.google.com/projectcreate", "notes": [
                   'First visit only: tick the Terms of Service box and click "Agree and continue".',
-                  '"Project name": type SponsorScan. Leave "Location" as it is.',
+                  '"Project name": type sponsorscan. Leave "Location" as it is.',
                   ("Click Create and wait about 30 seconds. The bell icon at the top right "
                    "shows when it is ready.")]},
              {"title": "Turn on the Google Sheets API",
               "link": "https://console.cloud.google.com/apis/library/sheets.googleapis.com",
               "notes": [
-                  ('Top left, next to "Google Cloud", the project picker must say SponsorScan. '
-                   "If not, click it and choose SponsorScan."),
+                  ('Top left, next to "Google Cloud", the project picker must say sponsorscan. '
+                   "If not, click it and choose sponsorscan."),
                   ('Click the blue Enable button. It worked when the page shows "API Enabled" '
                    "or a Manage button instead.")]},
              {"title": "Create the service account",
               "link": "https://console.cloud.google.com/iam-admin/serviceaccounts", "notes": [
-                  "Check the project picker says SponsorScan again.",
+                  "Check the project picker says sponsorscan again.",
                   'Click "+ Create service account" near the top.',
                   '"Service account name": type sponsorscan. The ID fills in by itself.',
                   ('Click "Create and continue", then Continue on the "Permissions (optional)" '
@@ -755,7 +755,7 @@ def setup_sections(profile, profile_path, windows=False, db_path=None) -> list[d
                  "Git ignores that name. Never commit, share or paste its contents."]},
              {"title": "Create the spreadsheet", "link": "https://sheets.new", "notes": [
                  ('A blank "Untitled spreadsheet" opens. Click that title at the top left to '
-                  "rename it, for example SponsorScan Jobs."),
+                  "rename it, for example sponsorscan Jobs."),
                  ("Copy the whole URL from the address bar. It looks like "
                   "https://docs.google.com/spreadsheets/d/1AbC.../edit")]},
              {"title": "Share it with the service account", "notes": [
@@ -782,7 +782,7 @@ def setup_sections(profile, profile_path, windows=False, db_path=None) -> list[d
               ], windows), "python scripts/update_google_sheet.py"]},
          ]},
         {"id": "schedule", "title": "Run on a schedule", "guide": "docs/REFERENCE.md#github-actions-automation",
-         "summary": "GitHub runs SponsorScan for you, so alerts arrive with your computer off.",
+         "summary": "GitHub runs sponsorscan for you, so alerts arrive with your computer off.",
          "intro": ["The commands in the other sections last only for one terminal window. "
                    "GitHub Actions runs the whole pipeline on its own schedule and sends "
                    "whichever alerts you set up."],
@@ -818,7 +818,7 @@ def setup_sections(profile, profile_path, windows=False, db_path=None) -> list[d
                  "Each run commits its state file back, so run git pull before you change "
                  "anything locally."],
               "commands": ["git add .github/workflows/sponsorscan.yml",
-                           'git commit -m "Run SponsorScan on a schedule"',
+                           'git commit -m "Run sponsorscan on a schedule"',
                            "git push",
                            "gh workflow run sponsorscan.yml",
                            "gh run watch"]},

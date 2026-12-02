@@ -1,11 +1,11 @@
 # Guide for AI assistants
 
 This file is for AI coding assistants (Claude Code, Codex, Cursor, Copilot,
-Gemini and others) working in this repository. Most people who open SponsorScan
+Gemini and others) working in this repository. Most people who open sponsorscan
 with an assistant want help **setting it up**, often without much command-line
 experience. The playbook below is how to take them through it.
 
-## What SponsorScan is
+## What sponsorscan is
 
 A job-search tool. It joins the U.S. Department of Labor's H-1B filing data
 (LCA disclosures) with live postings from public job boards (Greenhouse, Lever,
@@ -168,7 +168,7 @@ Full guide: `docs/EMAIL_SETUP.md`. The user's steps, in order:
 1. Turn on 2-Step Verification for the Google account that will send the mail:
    https://myaccount.google.com/signinoptions/twosv
 2. Create an App Password at https://myaccount.google.com/apppasswords (name it
-   "SponsorScan"). Google shows 16 letters in four groups; the spaces do not
+   "sponsorscan"). Google shows 16 letters in four groups; the spaces do not
    matter.
 3. Run the `--check` block from "Handling secrets" and paste back the output.
 
@@ -261,7 +261,7 @@ Guide: `docs/REFERENCE.md#github-actions-automation`.
    profiles, set the `LCA_FILE_URL` repository variable as REFERENCE.md
    explains, or the first run fails with no LCA data.
 6. Commit, push, then trigger it: `gh workflow run sponsorscan.yml` or
-   Actions > SponsorScan > Run workflow. Watch it with `gh run watch` and read
+   Actions > sponsorscan > Run workflow. Watch it with `gh run watch` and read
    any failing step's log with `gh run view --log-failed`.
 
 The workflow commits the state file back to the repository after each run, so

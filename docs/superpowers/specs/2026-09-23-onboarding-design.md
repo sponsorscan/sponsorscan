@@ -1,4 +1,4 @@
-# SponsorScan onboarding redesign
+# sponsorscan onboarding redesign
 
 Date: 2026-09-23
 Status: implemented (sections 1-4)
@@ -45,7 +45,7 @@ was fixed separately in commit `e8d38f8`.
 - Reduce time-to-first-result for a new user.
 - Make failures legible: every empty result should be traceable to a named
   cause with a suggested command.
-- Keep SponsorScan a local tool the user runs themselves. No hosted service, no
+- Keep sponsorscan a local tool the user runs themselves. No hosted service, no
   fork-and-configure model.
 
 ## Non-goals
