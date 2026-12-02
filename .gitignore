@@ -29,7 +29,7 @@ sponsorscan.db
 reports/
 artifacts/
 
-# SponsorScan state files
+# sponsorscan state files
 .sponsorscan-dashboard/
 .sponsorscan_state.json
 .sponsorscan_*_state.json

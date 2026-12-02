@@ -1,7 +1,7 @@
 @echo off
 rem The `sponsorscan` command of an installed copy, copied into bin\ by install.ps1.
 rem
-rem It runs SponsorScan from the install folder, so the database, profiles and
+rem It runs sponsorscan from the install folder, so the database, profiles and
 rem reports live there whichever folder it is started from. Once a day it lets
 rem the updater prepare a newer commit of main in app.next\, which it swaps in
 rem here, after Python has exited, because Windows will not rename a folder whose
@@ -41,12 +41,12 @@ move app app.undone >nul || exit /b 1
 move app.previous app >nul || (move app.undone app >nul & exit /b 1)
 rmdir /s /q app.undone
 set /p CURRENT=<app\.sponsorscan-commit
-echo Back on %CURRENT:~0,7%. SponsorScan skips the version you undid and updates again when a newer one lands.
+echo Back on %CURRENT:~0,7%. sponsorscan skips the version you undid and updates again when a newer one lands.
 exit /b 0
 
 :uninstall
 set "ANSWER="
-set /p "ANSWER=Remove SponsorScan from %SPONSORSCAN_HOME%? [y/N] "
+set /p "ANSWER=Remove sponsorscan from %SPONSORSCAN_HOME%? [y/N] "
 if /i not "%ANSWER%"=="y" if /i not "%ANSWER%"=="yes" (
   echo Nothing was removed.
   exit /b 0
@@ -58,7 +58,7 @@ if /i not "%WIPE%"=="y" if /i not "%WIPE%"=="yes" (
 )
 powershell -NoProfile -Command "$bin = '%SPONSORSCAN_HOME%\bin'; $p = [Environment]::GetEnvironmentVariable('Path', 'User'); [Environment]::SetEnvironmentVariable('Path', (($p -split ';') | Where-Object { $_ -and $_ -ne $bin }) -join ';', 'User')"
 cd /d "%USERPROFILE%"
-echo SponsorScan is uninstalled. Open a new terminal to drop it from PATH.
+echo sponsorscan is uninstalled. Open a new terminal to drop it from PATH.
 rem (goto) ends this batch file first, so the folder holding it can be deleted.
 (goto) 2>nul & rmdir /s /q "%SPONSORSCAN_HOME%"
 
@@ -69,5 +69,5 @@ move app app.previous >nul 2>nul || exit /b 0
 move app.next app >nul 2>nul || (move app.previous app >nul & exit /b 0)
 if exist app\updater.py copy /y app\updater.py "%UPDATER%" >nul
 set /p CURRENT=<app\.sponsorscan-commit
-echo Updated SponsorScan to %CURRENT:~0,7%.
+echo Updated sponsorscan to %CURRENT:~0,7%.
 exit /b 0

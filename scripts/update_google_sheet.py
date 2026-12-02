@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Copy the SponsorScan report CSV files into a Google spreadsheet.
+Copy the sponsorscan report CSV files into a Google spreadsheet.
 
 Each run replaces the contents of two worksheet tabs, one per CSV, creating the
 tabs when they do not exist and freezing their header rows. Anything typed into
@@ -364,7 +364,7 @@ def run_check(service, spreadsheet_id, tabs_config) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Copy the SponsorScan report CSV files into a Google spreadsheet.")
+        description="Copy the sponsorscan report CSV files into a Google spreadsheet.")
     parser.add_argument(
         "--check", action="store_true",
         help="Confirm the key, spreadsheet ID and sharing without writing cells")

@@ -1,4 +1,4 @@
-# SponsorScan reference
+# sponsorscan reference
 
 Full command options, scoring details, optional integrations, and caveats.
 For the short path to a first result, see the [README](../README.md).
@@ -82,7 +82,7 @@ ending with FY2025 Q1-Q4, FY2026 Q1-Q4 after the eight files above.
 
 ### The prebuilt table
 
-The quarters loaded from DOL's files come to a table of a few MB. SponsorScan
+The quarters loaded from DOL's files come to a table of a few MB. sponsorscan
 publishes that table each quarter as the `lca-latest` release of this
 repository, so anyone can load it in seconds:
 
@@ -665,7 +665,7 @@ The complete process can run on a schedule through GitHub Actions:
 
 A scheduled workflow can also include `workflow_dispatch` so it can be tested
 manually: on your repository's GitHub page, open the **Actions** tab, click
-**SponsorScan** in the list on the left, then **Run workflow** on the right.
+**sponsorscan** in the list on the left, then **Run workflow** on the right.
 
 `workflows/sponsorscan.example.yml` is a starting point rather than a working
 configuration. Copy it to `.github/workflows/`, then fill in the profile path,
@@ -721,7 +721,7 @@ Repository Settings
 The runner downloads the URLs without logging in, so they must be public. A
 GitHub release in a **public** repository works. The DOL files are public
 government data, so it is fine to host them in a public repository even when
-your SponsorScan copy is private. In the browser:
+your sponsorscan copy is private. In the browser:
 
 1. Open a public repository you own and click **Releases** in the right-hand
    sidebar, then **Draft a new release**.
@@ -861,7 +861,7 @@ applications; LCA history is evidence that may matter for a later transition.
 
 **Cap-exempt employers are underrepresented.** Universities,
 university-affiliated nonprofits, and national laboratories often use ATS
-providers that SponsorScan does not yet support. Those employers may require a
+providers that sponsorscan does not yet support. Those employers may require a
 separate fetcher.
 
 ## Security and privacy

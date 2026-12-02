@@ -1,6 +1,6 @@
 # Google Sheets Setup
 
-This guide explains how to synchronize SponsorScan report CSV files with a
+This guide explains how to synchronize sponsorscan report CSV files with a
 Google Sheets spreadsheet.
 
 The Google Sheets integration is optional. It should run after the personalized
@@ -24,7 +24,7 @@ step and are unsure it worked.
 
 Do not commit the service-account JSON file or its contents.
 
-SponsorScan writes to the sheet as a **service account**: a robot Google account
+sponsorscan writes to the sheet as a **service account**: a robot Google account
 that you create and then share the sheet with, the same way you would share it
 with a person. It is free; no billing account or credit card is needed.
 
@@ -38,7 +38,7 @@ Open https://console.cloud.google.com/projectcreate
 
 1. First visit only: tick the Terms of Service box and click **Agree and
    continue**.
-2. **Project name**: type `SponsorScan`. Leave **Location** as it is.
+2. **Project name**: type `sponsorscan`. Leave **Location** as it is.
 3. Click **Create** and wait about 30 seconds. The bell icon at the top right
    shows when the project is ready.
 
@@ -47,8 +47,8 @@ Open https://console.cloud.google.com/projectcreate
 Open https://console.cloud.google.com/apis/library/sheets.googleapis.com
 
 1. At the top left, next to **Google Cloud**, the project picker must say
-   `SponsorScan`. If it shows another project, click it and choose
-   `SponsorScan`. Enabling the API in the wrong project is the most common
+   `sponsorscan`. If it shows another project, click it and choose
+   `sponsorscan`. Enabling the API in the wrong project is the most common
    mistake in this guide.
 2. Click the blue **Enable** button.
 3. It worked when the page shows **API Enabled**, or a **Manage** button in
@@ -61,7 +61,7 @@ Drive functionality.
 
 Open https://console.cloud.google.com/iam-admin/serviceaccounts
 
-1. Check that the project picker says `SponsorScan` again.
+1. Check that the project picker says `sponsorscan` again.
 2. Click **+ Create service account** near the top.
 3. **Service account name**: type `sponsorscan`. The **Service account ID**
    fills itself in.
@@ -89,9 +89,9 @@ If Google says **Service account key creation is disabled**, your
 organization's policy (`iam.disableServiceAccountKeyCreation`) blocks keys.
 Start again with a personal Google account.
 
-Right after the download, move the file into the SponsorScan folder as
+Right after the download, move the file into the sponsorscan folder as
 `service-account.json`. These commands move the newest `.json` file in
-Downloads, so run them from the SponsorScan folder before downloading anything
+Downloads, so run them from the sponsorscan folder before downloading anything
 else.
 
 PowerShell:
@@ -114,7 +114,7 @@ file's contents: it works like a password.
 Open https://sheets.new
 
 1. A blank **Untitled spreadsheet** opens. Click that title at the top left to
-   rename it, for example `SponsorScan Jobs`.
+   rename it, for example `sponsorscan Jobs`.
 2. Copy the whole URL from the address bar. It looks like:
 
    ```text
@@ -125,7 +125,7 @@ Open https://sheets.new
    `/edit`, also works.
 
 3. Print the service account's address. This reads only that one field of the
-   key, run from the SponsorScan folder:
+   key, run from the sponsorscan folder:
 
    ```text
    python -c "import json;print(json.load(open('service-account.json'))['client_email'])"
@@ -144,7 +144,7 @@ worked.
 
 ## 7. Add GitHub Actions secrets
 
-Skip this section unless SponsorScan will run on a schedule through GitHub
+Skip this section unless sponsorscan will run on a schedule through GitHub
 Actions.
 
 Use your own copy of the repository on GitHub, the one the workflow runs in,
@@ -307,7 +307,7 @@ Do not print the service-account JSON in logs.
 
 ## 12. Test through GitHub Actions
 
-Open the repository's Actions tab and manually run the SponsorScan workflow.
+Open the repository's Actions tab and manually run the sponsorscan workflow.
 
 Verify:
 
@@ -386,7 +386,7 @@ similar but does not work. Create the key from the service account's Keys tab.
 ### The service-account email is being used for Gmail
 
 The Google Sheets service account is only for API access. It is not the Gmail
-account used to send SponsorScan notifications.
+account used to send sponsorscan notifications.
 
 Use a real Gmail account and Gmail App Password for email alerts.
 

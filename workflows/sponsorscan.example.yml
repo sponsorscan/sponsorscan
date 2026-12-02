@@ -1,4 +1,4 @@
-name: SponsorScan
+name: sponsorscan
 
 on:
   workflow_dispatch:
@@ -61,7 +61,7 @@ jobs:
         id: lca-key
         run: echo "key=sponsorscan-lca-${{ runner.os }}-$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
 
-      - name: Restore SponsorScan database cache
+      - name: Restore sponsorscan database cache
         id: db-cache
         if: steps.profile.outputs.lca == 'true'
         uses: actions/cache/restore@v4
@@ -75,7 +75,7 @@ jobs:
       - name: Load LCA data
         id: load-lca
         if: steps.profile.outputs.lca == 'true' && steps.db-cache.outputs.cache-hit != 'true'
-        # --prebuilt loads the employer table SponsorScan publishes each quarter
+        # --prebuilt loads the employer table sponsorscan publishes each quarter
         # as a GitHub release, which the runner can always reach. If that fails,
         # --latest tries the DOL site, which usually blocks GitHub's runners;
         # then LCA_FILE_URL (a repository variable holding the URLs, separated
@@ -107,7 +107,7 @@ jobs:
           echo "::error::No LCA data. Neither the prebuilt table nor the DOL site could be reached, and no cached copy exists. Set the LCA_FILE_URL repository variable; see docs/REFERENCE.md."
           exit 1
 
-      - name: Save SponsorScan database cache
+      - name: Save sponsorscan database cache
         if: steps.load-lca.outputs.fresh == 'true'
         uses: actions/cache/save@v4
         with:
@@ -146,7 +146,7 @@ jobs:
           GMAIL_ADDRESS: ${{ secrets.GMAIL_ADDRESS }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           NOTIFICATION_EMAIL: ${{ secrets.NOTIFICATION_EMAIL }}
-          EMAIL_SUBJECT_PREFIX: SponsorScan
+          EMAIL_SUBJECT_PREFIX: sponsorscan
         run: |
           python scripts/send_job_email.py
 
@@ -180,7 +180,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           git add "$STATE_FILE"
-          git commit -m "chore: update SponsorScan state"
+          git commit -m "chore: update sponsorscan state"
 
           git pull --rebase origin "${GITHUB_REF_NAME}"
           git push origin "HEAD:${GITHUB_REF_NAME}"

@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** One copied command installs SponsorScan into `~/.sponsorscan` with no prerequisites, puts a `sponsorscan` command on PATH, opens the dashboard, and keeps the copy current with `main` once a day, with `update --undo`.
+**Goal:** One copied command installs sponsorscan into `~/.sponsorscan` with no prerequisites, puts a `sponsorscan` command on PATH, opens the dashboard, and keeps the copy current with `main` once a day, with `update --undo`.
 
-**Architecture:** `install.sh` / `install.ps1` use a pinned `uv` to fetch Python 3.12 and the dependencies, unpack the code of `main`'s latest commit into `app/`, and copy a launcher (`installer/sponsorscan.sh`, `installer/sponsorscan.cmd`) into `bin/`. The launcher runs SponsorScan from the install folder; once a day `updater.py` prepares the next commit in `app.next/`, and the launcher swaps folders after Python exits. Two small code prerequisites make an install folder work: the company list falls back to the shipped file, and "wrote" messages print full paths.
+**Architecture:** `install.sh` / `install.ps1` use a pinned `uv` to fetch Python 3.12 and the dependencies, unpack the code of `main`'s latest commit into `app/`, and copy a launcher (`installer/sponsorscan.sh`, `installer/sponsorscan.cmd`) into `bin/`. The launcher runs sponsorscan from the install folder; once a day `updater.py` prepares the next commit in `app.next/`, and the launcher swaps folders after Python exits. Two small code prerequisites make an install folder work: the company list falls back to the shipped file, and "wrote" messages print full paths.
 
 **Tech Stack:** Python 3.10+ (stdlib only in `updater.py`), POSIX sh, Windows PowerShell 5.1 and cmd, uv 0.13.8, GitHub Actions.
 
@@ -413,9 +413,9 @@ Expected: collection error `ModuleNotFoundError: No module named 'updater'`.
 - [ ] **Step 3: Implement `updater.py`**
 
 ```python
-"""Keep an installed copy of SponsorScan current with main.
+"""Keep an installed copy of sponsorscan current with main.
 
-install.sh and install.ps1 install SponsorScan into one folder
+install.sh and install.ps1 install sponsorscan into one folder
 (docs/REFERENCE.md#installed-copy):
 
     bin/            the `sponsorscan` command, and uv
@@ -592,7 +592,7 @@ def check(home: Path, force: bool = False, now: float | None = None, fetch=None,
     except Exception as exc:  # any failure leaves the installed copy as it was
         shutil.rmtree(nxt, ignore_errors=True)
         if force:
-            print(f"SponsorScan could not update: {exc}. Check your connection and run "
+            print(f"sponsorscan could not update: {exc}. Check your connection and run "
                   "`sponsorscan update` again.", file=sys.stderr)
         return "failed", None
 
@@ -616,7 +616,7 @@ def keep_data(home: Path, dest: Path) -> Path:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="Keep an installed SponsorScan current.")
+    parser = argparse.ArgumentParser(description="Keep an installed sponsorscan current.")
     sub = parser.add_subparsers(dest="cmd", required=True)
     check_cmd = sub.add_parser("check", help="Prepare app.next/ when main has moved on")
     check_cmd.add_argument("--force", action="store_true", help="Check now, not once a day")
@@ -635,9 +635,9 @@ def main(argv=None) -> int:
         return 0
     status, sha = check(home, force=args.force)
     if args.force and status == "up to date":
-        print(f"SponsorScan is up to date ({sha[:7]}).")
+        print(f"sponsorscan is up to date ({sha[:7]}).")
     elif args.force and status == "skipped":
-        print(f"main is still on {sha[:7]}, the version you undid. SponsorScan will update "
+        print(f"main is still on {sha[:7]}, the version you undid. sponsorscan will update "
               "when a newer one lands.")
     return 1 if args.force and status == "failed" else 0
 
@@ -665,7 +665,7 @@ git commit -m "feat(install): prepare the next commit of main for an installed c
 
 **Interfaces:**
 - Consumes: `updater.py` CLI and files from Task 4.
-- Produces: the `sponsorscan` command. Both derive the install folder from their own location (`bin/..`), so they are copied verbatim, with no templating. Exit codes: the SponsorScan command's own, or 1 for a failed `update`/`undo`.
+- Produces: the `sponsorscan` command. Both derive the install folder from their own location (`bin/..`), so they are copied verbatim, with no templating. Exit codes: the sponsorscan command's own, or 1 for a failed `update`/`undo`.
 
 - [ ] **Step 1: Write `.gitattributes`**
 
@@ -682,7 +682,7 @@ git commit -m "feat(install): prepare the next commit of main for an installed c
 #!/bin/sh
 # The `sponsorscan` command of an installed copy, copied into bin/ by install.sh.
 #
-# It runs SponsorScan from the install folder, so the database, profiles and
+# It runs sponsorscan from the install folder, so the database, profiles and
 # reports live there whichever folder it is started from. Once a day it lets
 # app/updater.py prepare a newer commit of main in app.next/, which it swaps in
 # here, after Python has exited. docs/REFERENCE.md#installed-copy has the details.
@@ -700,7 +700,7 @@ swap() {
   rm -rf app.previous
   mv app app.previous || return 0
   if mv app.next app; then
-    echo "Updated SponsorScan to $(short app)."
+    echo "Updated sponsorscan to $(short app)."
   else
     mv app.previous app
   fi
@@ -713,7 +713,7 @@ case "${1:-}" in
       "$PY" app/updater.py skip "$(cat app/.sponsorscan-commit)"
       rm -rf app.undone
       mv app app.undone && mv app.previous app && rm -rf app.undone || exit 1
-      echo "Back on $(short app). SponsorScan skips the version you undid and updates again when a newer one lands."
+      echo "Back on $(short app). sponsorscan skips the version you undid and updates again when a newer one lands."
       exit 0
     fi
     "$PY" app/updater.py check --force || exit 1
@@ -721,7 +721,7 @@ case "${1:-}" in
     exit 0
     ;;
   uninstall)
-    printf 'Remove SponsorScan from %s? [y/N] ' "$SPONSORSCAN_HOME"
+    printf 'Remove sponsorscan from %s? [y/N] ' "$SPONSORSCAN_HOME"
     read -r answer
     case "$answer" in [yY]*) ;; *) echo "Nothing was removed."; exit 0 ;; esac
     printf 'Delete your data too (database, profiles, reports)? [y/N] '
@@ -731,15 +731,15 @@ case "${1:-}" in
       *) "$PY" app/updater.py keep-data "$HOME/sponsorscan-data" || exit 1 ;;
     esac
     for rc in "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.profile"; do
-      if [ -f "$rc" ] && grep -q '# added by SponsorScan' "$rc"; then
+      if [ -f "$rc" ] && grep -q '# added by sponsorscan' "$rc"; then
         # cat into the file, not mv, so a symlinked dotfile stays a symlink.
-        grep -v '# added by SponsorScan' "$rc" > "$rc.sponsorscan" && cat "$rc.sponsorscan" > "$rc"
+        grep -v '# added by sponsorscan' "$rc" > "$rc.sponsorscan" && cat "$rc.sponsorscan" > "$rc"
         rm -f "$rc.sponsorscan"
       fi
     done
     rm -f "$HOME/.config/fish/conf.d/sponsorscan.fish"
     cd "$HOME" && rm -rf "$SPONSORSCAN_HOME"
-    echo "SponsorScan is uninstalled. Open a new terminal to drop it from PATH."
+    echo "sponsorscan is uninstalled. Open a new terminal to drop it from PATH."
     exit 0
     ;;
 esac
@@ -755,7 +755,7 @@ exec "$PY" app/sponsorscan.py "$@"
 @echo off
 rem The `sponsorscan` command of an installed copy, copied into bin\ by install.ps1.
 rem
-rem It runs SponsorScan from the install folder, so the database, profiles and
+rem It runs sponsorscan from the install folder, so the database, profiles and
 rem reports live there whichever folder it is started from. Once a day it lets
 rem app\updater.py prepare a newer commit of main in app.next\, which it swaps in
 rem here, after Python has exited, because Windows will not rename a folder whose
@@ -792,12 +792,12 @@ move app app.undone >nul || exit /b 1
 move app.previous app >nul || (move app.undone app >nul & exit /b 1)
 rmdir /s /q app.undone
 set /p CURRENT=<app\.sponsorscan-commit
-echo Back on %CURRENT:~0,7%. SponsorScan skips the version you undid and updates again when a newer one lands.
+echo Back on %CURRENT:~0,7%. sponsorscan skips the version you undid and updates again when a newer one lands.
 exit /b 0
 
 :uninstall
 set "ANSWER="
-set /p ANSWER=Remove SponsorScan from %SPONSORSCAN_HOME%? [y/N] 
+set /p ANSWER=Remove sponsorscan from %SPONSORSCAN_HOME%? [y/N] 
 if /i not "%ANSWER%"=="y" if /i not "%ANSWER%"=="yes" (
   echo Nothing was removed.
   exit /b 0
@@ -809,7 +809,7 @@ if /i not "%WIPE%"=="y" if /i not "%WIPE%"=="yes" (
 )
 powershell -NoProfile -Command "$bin = '%SPONSORSCAN_HOME%\bin'; $p = [Environment]::GetEnvironmentVariable('Path', 'User'); [Environment]::SetEnvironmentVariable('Path', (($p -split ';') | Where-Object { $_ -and $_ -ne $bin }) -join ';', 'User')"
 cd /d "%USERPROFILE%"
-echo SponsorScan is uninstalled. Open a new terminal to drop it from PATH.
+echo sponsorscan is uninstalled. Open a new terminal to drop it from PATH.
 rem (goto) ends this batch file first, so the folder holding it can be deleted.
 (goto) 2>nul & rmdir /s /q "%SPONSORSCAN_HOME%"
 
@@ -819,7 +819,7 @@ if exist app.previous rmdir /s /q app.previous
 move app app.previous >nul 2>nul || exit /b 0
 move app.next app >nul 2>nul || (move app.previous app >nul & exit /b 0)
 set /p CURRENT=<app\.sponsorscan-commit
-echo Updated SponsorScan to %CURRENT:~0,7%.
+echo Updated sponsorscan to %CURRENT:~0,7%.
 exit /b 0
 ```
 
@@ -850,7 +850,7 @@ git commit -m "feat(install): add the sponsorscan command for installed copies"
 
 ```sh
 #!/bin/sh
-# Installs SponsorScan for this user, with nothing to set up first:
+# Installs sponsorscan for this user, with nothing to set up first:
 #
 #     curl -LsSf https://sponsorscan.org/install.sh | sh
 #
@@ -876,7 +876,7 @@ export UV_PYTHON_PREFERENCE=only-managed
 
 say() { printf '%s\n' "$*"; }
 fail() {
-  printf '\nSponsorScan could not be installed: %s\n' "$*" >&2
+  printf '\nsponsorscan could not be installed: %s\n' "$*" >&2
   exit 1
 }
 need() { command -v "$1" >/dev/null 2>&1 || fail "it needs \`$1\`. Install it with your package manager and run this again."; }
@@ -885,7 +885,7 @@ need curl
 need tar
 
 if [ -f "$HOME_DIR/app/.sponsorscan-commit" ] && [ -z "${SPONSORSCAN_SOURCE:-}" ]; then
-  say "SponsorScan is already installed in $HOME_DIR, so this updates it."
+  say "sponsorscan is already installed in $HOME_DIR, so this updates it."
   exec "$BIN/sponsorscan" update
 fi
 
@@ -894,13 +894,13 @@ mkdir -p "$BIN"
 TMP="$(mktemp -d "$HOME_DIR/.install-XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 
-say "Installing SponsorScan into $HOME_DIR"
+say "Installing sponsorscan into $HOME_DIR"
 
 say "  1/4  uv $UV_VERSION"
 curl -LsSf "https://astral.sh/uv/$UV_VERSION/install.sh" | env UV_UNMANAGED_INSTALL="$BIN" sh >/dev/null \
   || fail "uv could not be downloaded from astral.sh. If your network blocks it, install from source: https://github.com/$REPO#install-from-source"
 
-say "  2/4  SponsorScan's code"
+say "  2/4  sponsorscan's code"
 if [ -n "${SPONSORSCAN_SOURCE:-}" ]; then
   mkdir "$TMP/app"
   # Both spellings of each pattern: GNU tar and macOS's bsdtar match them differently.
@@ -931,21 +931,21 @@ tr -d '\r' < "$HOME_DIR/app/installer/sponsorscan.sh" > "$BIN/sponsorscan"
 chmod +x "$BIN/sponsorscan"
 printf '{"last_check": %s}\n' "$(date +%s)" > "$HOME_DIR/.sponsorscan-install.json"
 
-LINE="export PATH=\"$BIN:\$PATH\"  # added by SponsorScan"
+LINE="export PATH=\"$BIN:\$PATH\"  # added by sponsorscan"
 for rc in "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.profile"; do
   if [ -f "$rc" ] || { [ "$rc" = "$HOME/.zshrc" ] && [ "$(basename "${SHELL:-}")" = zsh ]; }; then
-    grep -q '# added by SponsorScan' "$rc" 2>/dev/null || printf '\n%s\n' "$LINE" >> "$rc"
+    grep -q '# added by sponsorscan' "$rc" 2>/dev/null || printf '\n%s\n' "$LINE" >> "$rc"
   fi
 done
 if [ -d "$HOME/.config/fish" ]; then
   mkdir -p "$HOME/.config/fish/conf.d"
-  printf 'fish_add_path %s  # added by SponsorScan\n' "$BIN" > "$HOME/.config/fish/conf.d/sponsorscan.fish"
+  printf 'fish_add_path %s  # added by sponsorscan\n' "$BIN" > "$HOME/.config/fish/conf.d/sponsorscan.fish"
 fi
 
 rm -rf "$TMP"
 trap - EXIT
 say ""
-say "SponsorScan is installed in $HOME_DIR"
+say "sponsorscan is installed in $HOME_DIR"
 say "  Open it from a new terminal:          sponsorscan dashboard"
 say "  It updates itself once a day. Undo:   sponsorscan update --undo"
 say "  Something not working?               sponsorscan doctor"
@@ -973,7 +973,7 @@ git add install.sh && git commit -m "feat(install): add the macOS and Linux inst
 - [ ] **Step 1: Write `install.ps1`**
 
 ```powershell
-# Installs SponsorScan for this user, with nothing to set up first:
+# Installs sponsorscan for this user, with nothing to set up first:
 #
 #     powershell -ExecutionPolicy ByPass -c "irm https://sponsorscan.org/install.ps1 | iex"
 #
@@ -1006,7 +1006,7 @@ $env:UV_CACHE_DIR = Join-Path $InstallDir 'cache'
 $env:UV_PYTHON_PREFERENCE = 'only-managed'
 
 if ((Test-Path (Join-Path $InstallDir 'app\.sponsorscan-commit')) -and -not $env:SPONSORSCAN_SOURCE) {
-    Write-Host "SponsorScan is already installed in $InstallDir, so this updates it."
+    Write-Host "sponsorscan is already installed in $InstallDir, so this updates it."
     & $Launcher update
     return
 }
@@ -1017,7 +1017,7 @@ $Tmp = Join-Path $InstallDir ('.install-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $Tmp | Out-Null
 
 try {
-    Write-Host "Installing SponsorScan into $InstallDir"
+    Write-Host "Installing sponsorscan into $InstallDir"
 
     Write-Host "  1/4  uv $UvVersion"
     $env:UV_UNMANAGED_INSTALL = $Bin
@@ -1028,7 +1028,7 @@ try {
         throw "uv could not be downloaded from astral.sh. If your network blocks it, install from source: https://github.com/$Repo#install-from-source"
     }
 
-    Write-Host "  2/4  SponsorScan's code"
+    Write-Host "  2/4  sponsorscan's code"
     $App = Join-Path $Tmp 'app'
     if ($env:SPONSORSCAN_SOURCE) {
         New-Item -ItemType Directory -Path $App | Out-Null
@@ -1077,13 +1077,13 @@ try {
     }
     $env:Path = "$Bin;$env:Path"
 } catch {
-    throw "SponsorScan could not be installed: $($_.Exception.Message)"
+    throw "sponsorscan could not be installed: $($_.Exception.Message)"
 } finally {
     Remove-Item -Recurse -Force $Tmp -ErrorAction SilentlyContinue
 }
 
 Write-Host ""
-Write-Host "SponsorScan is installed in $InstallDir"
+Write-Host "sponsorscan is installed in $InstallDir"
 Write-Host "  Open it from a new terminal:          sponsorscan dashboard"
 Write-Host "  It updates itself once a day. Undo:   sponsorscan update --undo"
 Write-Host "  Something not working?               sponsorscan doctor"
@@ -1103,7 +1103,7 @@ $env:SPONSORSCAN_NO_START = "1"
 powershell -NoProfile -ExecutionPolicy ByPass -File .\install.ps1
 ```
 
-Expected: the four steps print, then "SponsorScan is installed in ...". Note: this adds `$env:SPONSORSCAN_HOME\bin` to the user PATH; Step 4 removes it.
+Expected: the four steps print, then "sponsorscan is installed in ...". Note: this adds `$env:SPONSORSCAN_HOME\bin` to the user PATH; Step 4 removes it.
 
 - [ ] **Step 3: Exercise the launcher from another folder**
 
@@ -1111,7 +1111,7 @@ Expected: the four steps print, then "SponsorScan is installed in ...". Note: th
 cd $env:TEMP
 & "$env:SPONSORSCAN_HOME\bin\sponsorscan.cmd" --help          # lists the subcommands
 & "$env:SPONSORSCAN_HOME\bin\sponsorscan.cmd" doctor          # "OK  Company list  207 boards..." (FAILs for no database are expected)
-& "$env:SPONSORSCAN_HOME\bin\sponsorscan.cmd" update          # installed "local" differs from main: downloads, swaps, "Updated SponsorScan to xxxxxxx."
+& "$env:SPONSORSCAN_HOME\bin\sponsorscan.cmd" update          # installed "local" differs from main: downloads, swaps, "Updated sponsorscan to xxxxxxx."
 & "$env:SPONSORSCAN_HOME\bin\sponsorscan.cmd" update --undo   # "Back on local..."
 & "$env:SPONSORSCAN_HOME\bin\sponsorscan.cmd" update          # "main is still on xxxxxxx, the version you undid..."
 ```
@@ -1239,7 +1239,7 @@ The job's real run happens on the PR in Task 10.
 ## Quick start
 
 Open a terminal (PowerShell on Windows, Terminal on macOS) and paste one line.
-Nothing needs installing first: it fetches Python and everything SponsorScan uses
+Nothing needs installing first: it fetches Python and everything sponsorscan uses
 into one folder, `~/.sponsorscan`, then opens the dashboard.
 
 **macOS and Linux**
@@ -1265,7 +1265,7 @@ The dashboard opens in your browser at **http://127.0.0.1:8765**. Then:
    application.
 
 To open it again, run `sponsorscan dashboard` in a new terminal, from any folder.
-SponsorScan updates itself once a day; if an update ever causes trouble,
+sponsorscan updates itself once a day; if an update ever causes trouble,
 `sponsorscan update --undo` goes back one version. If something isn't working,
 `sponsorscan doctor` checks every step and names the one that needs attention.
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Profile loading and validation utilities for SponsorScan.
+Profile loading and validation utilities for sponsorscan.
 
 Profiles are JSON files that store candidate-specific configuration such as:
 
@@ -82,7 +82,7 @@ DEFAULT_PROFILE: dict[str, Any] = {
 
 
 class ProfileError(ValueError):
-    """Raised when a SponsorScan profile is missing or invalid."""
+    """Raised when a sponsorscan profile is missing or invalid."""
 
 
 def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
@@ -122,7 +122,7 @@ def _require_type(
 
 def validate_profile(profile: dict[str, Any]) -> None:
     """
-    Validate a merged SponsorScan profile.
+    Validate a merged sponsorscan profile.
 
     Raises:
         ProfileError: when a required field is invalid.
@@ -223,7 +223,7 @@ def needs_sponsorship(profile: dict[str, Any] | None) -> bool:
 
 def load_profile(path: str | Path) -> dict[str, Any]:
     """
-    Load, merge, and validate a SponsorScan profile JSON file.
+    Load, merge, and validate a sponsorscan profile JSON file.
 
     Args:
         path: Path to a JSON profile.

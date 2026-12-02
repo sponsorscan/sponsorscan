@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Send SponsorScan's newly discovered jobs to you on Telegram.
+Send sponsorscan's newly discovered jobs to you on Telegram.
 
 One message lists the new matches, with an "Open" button per job, so your
 phone buzzes once per run rather than once per job.
@@ -22,7 +22,7 @@ NEW_JOBS_CSV
 
 SPONSORSCAN_PROFILE_NAME
     Display name included in the message.
-    Default: SponsorScan
+    Default: sponsorscan
 
 REPORT_HOURS
     Report time window included in the message.
@@ -171,7 +171,7 @@ def build_messages(rows: list[dict[str, str]], name: str, hours: str,
                    failures: list[str]) -> list[str]:
     """The digest, split into messages under Telegram's length limit."""
     count = len(rows)
-    header = (f"<b>SponsorScan: {count} new job match{'es' if count != 1 else ''}</b>\n"
+    header = (f"<b>sponsorscan: {count} new job match{'es' if count != 1 else ''}</b>\n"
               f"For {html.escape(name)}, posted in the last {html.escape(hours)} hours.")
     blocks = [job_block(row, index) for index, row in enumerate(rows[:MAX_JOBS_LISTED], 1)]
     if count > MAX_JOBS_LISTED:
@@ -226,7 +226,7 @@ def find_chats(token: str) -> list[tuple[str, str]]:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Send SponsorScan's new jobs to Telegram.")
+    parser = argparse.ArgumentParser(description="Send sponsorscan's new jobs to Telegram.")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--find-chat", action="store_true",
                       help="Print the chats that have messaged the bot")
@@ -260,7 +260,7 @@ def main(argv=None) -> int:
                   "Check passed. Nothing was sent.")
             return 0
         if args.test:
-            send(token, chat_id, "<b>SponsorScan is connected.</b>\nNew job matches will arrive here.")
+            send(token, chat_id, "<b>sponsorscan is connected.</b>\nNew job matches will arrive here.")
             print("Sent a test message. Check Telegram.")
             return 0
 
@@ -269,7 +269,7 @@ def main(argv=None) -> int:
         if not rows:
             print(f"No new jobs were found in {csv_path}. Skipping the Telegram alert.")
             return 0
-        name = os.getenv("SPONSORSCAN_PROFILE_NAME", "SponsorScan").strip() or "SponsorScan"
+        name = os.getenv("SPONSORSCAN_PROFILE_NAME", "sponsorscan").strip() or "sponsorscan"
         hours = os.getenv("REPORT_HOURS", "48").strip() or "48"
         failures = load_failures(Path(os.getenv("SPONSORSCAN_DB", DEFAULT_DB)).expanduser())
         messages = build_messages(rows, name, hours, failures)

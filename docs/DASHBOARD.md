@@ -1,4 +1,4 @@
-# Your local SponsorScan dashboard
+# Your local sponsorscan dashboard
 
 The dashboard runs on your computer and uses the existing Python job-matching
 engine. It has no account signup, hosting subscription, or AI API dependency.
@@ -18,7 +18,7 @@ The command starts a local server and opens http://127.0.0.1:8765. Keep its
 terminal open while using the dashboard. Press Ctrl+C to stop. Application
 records remain on disk after shutdown and are restored the next time you run it.
 
-In a terminal it first prints the SponsorScan logo and name, drawn in dots.
+In a terminal it first prints the sponsorscan logo and name, drawn in dots.
 Set `NO_COLOR=1` to print them without color. When the output goes to a file
 or another program, it prints only the plain address and data folder lines.
 
@@ -43,7 +43,7 @@ On Windows, you can also run the virtual environment's interpreter directly:
 3. Browse matches. Open a role to inspect the matching reasons and employer
    history, then save it or open the employer's posting.
 4. In **Applications**, record statuses and notes. **Add application** lets you
-   track a role found elsewhere, even if it is not in SponsorScan's feed.
+   track a role found elsewhere, even if it is not in sponsorscan's feed.
 5. Optional: open **Integrations**, in the menu under your name at the top
    right, to set up Telegram, email, Google Sheets or a schedule. Each card
    gives the steps and copyable terminal commands.

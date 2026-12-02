@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Send SponsorScan email notifications for newly discovered jobs.
+Send sponsorscan email notifications for newly discovered jobs.
 
 Required environment variables
 ------------------------------
@@ -21,7 +21,7 @@ NEW_JOBS_CSV
 
 SPONSORSCAN_PROFILE_NAME
     Display name included in the subject and message.
-    Default: SponsorScan
+    Default: sponsorscan
 
 REPORT_HOURS
     Report time window included in the message.
@@ -29,7 +29,7 @@ REPORT_HOURS
 
 EMAIL_SUBJECT_PREFIX
     Prefix used in the email subject.
-    Default: SponsorScan
+    Default: sponsorscan
 
 SMTP_HOST
     SMTP server hostname.
@@ -239,7 +239,7 @@ def build_plain_text(
     count = len(rows)
 
     lines = [
-        f"SponsorScan found {count} new job match{'es' if count != 1 else ''}.",
+        f"sponsorscan found {count} new job match{'es' if count != 1 else ''}.",
         "",
         f"Profile: {profile_name}",
         f"Report window: last {report_hours} hours",
@@ -272,7 +272,7 @@ def build_plain_text(
         [
             "Review each original posting before applying.",
             "",
-            "This message was generated automatically by SponsorScan.",
+            "This message was generated automatically by sponsorscan.",
         ]
     )
 
@@ -356,7 +356,7 @@ def build_html(
 <html>
   <body>
     <p>
-      SponsorScan found <strong>{len(rows)}</strong> new job
+      sponsorscan found <strong>{len(rows)}</strong> new job
       match{'es' if len(rows) != 1 else ''}.
     </p>
     <p>
@@ -369,7 +369,7 @@ def build_html(
     {extra}
     {failed}
     <p>Review each original posting before applying.</p>
-    <p><small>This message was generated automatically by SponsorScan.</small></p>
+    <p><small>This message was generated automatically by sponsorscan.</small></p>
   </body>
 </html>
 """
@@ -424,7 +424,7 @@ def send_email(
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Email SponsorScan's newly discovered jobs.")
+        description="Email sponsorscan's newly discovered jobs.")
     parser.add_argument(
         "--check", action="store_true",
         help="Log in to Gmail to confirm the credentials, without sending")
@@ -446,13 +446,13 @@ def main(argv=None) -> int:
         csv_path = Path(os.getenv("NEW_JOBS_CSV", DEFAULT_CSV)).expanduser()
         profile_name = os.getenv(
             "SPONSORSCAN_PROFILE_NAME",
-            "SponsorScan",
-        ).strip() or "SponsorScan"
+            "sponsorscan",
+        ).strip() or "sponsorscan"
         report_hours = os.getenv("REPORT_HOURS", "48").strip() or "48"
         subject_prefix = os.getenv(
             "EMAIL_SUBJECT_PREFIX",
-            "SponsorScan",
-        ).strip() or "SponsorScan"
+            "sponsorscan",
+        ).strip() or "sponsorscan"
         smtp_host = os.getenv("SMTP_HOST", DEFAULT_SMTP_HOST).strip()
         smtp_port = int(os.getenv("SMTP_PORT", str(DEFAULT_SMTP_PORT)))
 

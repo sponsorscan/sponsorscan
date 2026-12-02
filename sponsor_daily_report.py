@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-SponsorScan personalized daily report.
+sponsorscan personalized daily report.
 
 Reads the database built by `sponsorscan.py fetch-jobs`, applies candidate
 eligibility rules from a profile, ranks what survives, and writes two CSVs:

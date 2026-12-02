@@ -23,7 +23,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/dashboard-dark.png">
-  <img src="assets/dashboard-light.png" alt="The SponsorScan dashboard listing matching roles from Amazon, Intel and PayPal, with each employer's H-1B and green card filings, profile fit and posting dates" width="100%">
+  <img src="assets/dashboard-light.png" alt="The sponsorscan dashboard listing matching roles from Amazon, Intel and PayPal, with each employer's H-1B and green card filings, profile fit and posting dates" width="100%">
 </picture>
 
 ## What it does
@@ -44,13 +44,13 @@
 - **Keeps your search in one place.** A local dashboard to save roles and track
   applications, plus optional alerts by email or Telegram, a Google Sheet, and a
   schedule on GitHub Actions.
-- **Runs on your computer.** No account and no SponsorScan server. It goes
+- **Runs on your computer.** No account and no sponsorscan server. It goes
   online only to fetch jobs, filing data and company logos.
 
 ## Quick start
 
 Open a terminal (PowerShell on Windows, Terminal on macOS) and paste one line.
-Nothing needs installing first: it fetches Python and everything SponsorScan uses
+Nothing needs installing first: it fetches Python and everything sponsorscan uses
 into one folder, `~/.sponsorscan`, then opens the dashboard.
 
 **macOS and Linux**
@@ -76,7 +76,7 @@ The dashboard opens in your browser at **http://127.0.0.1:8765**. Then:
    application.
 
 To open it again, run `sponsorscan dashboard` in a new terminal, from any folder.
-SponsorScan updates itself once a day; if an update ever causes trouble,
+sponsorscan updates itself once a day; if an update ever causes trouble,
 `sponsorscan update --undo` goes back one version. If something isn't working,
 `sponsorscan doctor` checks every step and names the one that needs attention.
 

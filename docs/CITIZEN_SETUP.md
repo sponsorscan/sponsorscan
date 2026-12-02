@@ -1,6 +1,6 @@
 # U.S. Citizen Setup
 
-This guide explains how to configure SponsorScan for a U.S. citizen candidate.
+This guide explains how to configure sponsorscan for a U.S. citizen candidate.
 
 The citizen profile keeps roles that require U.S. citizenship or permanent work
 authorization, while still applying entry-level, resume, degree, and seniority
@@ -61,7 +61,7 @@ At minimum, update:
 }
 ```
 
-Use a short, unique `profile_id` because SponsorScan may use it when naming
+Use a short, unique `profile_id` because sponsorscan may use it when naming
 state files and outputs.
 
 ## 3. Configure eligibility rules

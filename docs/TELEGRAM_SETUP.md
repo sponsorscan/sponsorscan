@@ -1,6 +1,6 @@
 # Telegram Alert Setup
 
-SponsorScan can message you on Telegram whenever a report finds new jobs. Each
+sponsorscan can message you on Telegram whenever a report finds new jobs. Each
 run sends one message that lists the new matches, with an **Open** button for
 each, so your phone buzzes once per run rather than once per job.
 
@@ -19,7 +19,7 @@ bot and your chat without sending anything.
 1. In Telegram, search for **@BotFather** and open it. It is Telegram's own bot
    for making bots; check that it has the blue verified mark.
 2. Send `/newbot`.
-3. Choose a display name, such as `SponsorScan Alerts`.
+3. Choose a display name, such as `sponsorscan Alerts`.
 4. Choose a username. It must end in `bot`, such as `alex_sponsorscan_bot`.
 5. BotFather replies with a **token**: a long code like
    `123456789:AAH...`. This is the bot's password. Do not paste it into chats,
@@ -32,7 +32,7 @@ A bot cannot start a conversation, so open the link BotFather gave you
 
 ## 3. Find your chat ID and test
 
-Run these in your own terminal, from your SponsorScan folder. The token is read
+Run these in your own terminal, from your sponsorscan folder. The token is read
 without showing it on screen.
 
 PowerShell (Windows):
@@ -61,7 +61,7 @@ python scripts/send_telegram.py --test
 ```
 
 On macOS or Linux use `export TELEGRAM_CHAT_ID="987654321"` for the first line.
-A "SponsorScan is connected" message should arrive in Telegram.
+A "sponsorscan is connected" message should arrive in Telegram.
 
 ## 4. Send real alerts
 
@@ -84,7 +84,7 @@ report and sends the alert in one command. See
 
 ## 5. Get alerts automatically
 
-Alerts arrive on their own once the GitHub Actions schedule runs SponsorScan
+Alerts arrive on their own once the GitHub Actions schedule runs sponsorscan
 (see `docs/REFERENCE.md#github-actions-automation`). Add two repository secrets
 under **Settings > Secrets and variables > Actions > New repository secret**:
 

@@ -29,7 +29,7 @@ def _profile(tmp_path, example="opt_profile.example.json", name="me.json"):
 
 
 def _db(monkeypatch, tmp_path, *sources):
-    """A real SponsorScan database whose LCA quarters came from `sources`."""
+    """A real sponsorscan database whose LCA quarters came from `sources`."""
     db = tmp_path / "t.db"
     monkeypatch.setattr(ss, "DB_PATH", str(db))
     con = ss.connect()

@@ -1,4 +1,4 @@
-# Installs SponsorScan for this user, with nothing to set up first:
+# Installs sponsorscan for this user, with nothing to set up first:
 #
 #     powershell -ExecutionPolicy ByPass -c "irm https://sponsorscan.org/install.ps1 | iex"
 #
@@ -31,7 +31,7 @@ $env:UV_CACHE_DIR = Join-Path $InstallDir 'cache'
 $env:UV_PYTHON_PREFERENCE = 'only-managed'
 
 if ((Test-Path (Join-Path $InstallDir 'app\.sponsorscan-commit')) -and -not $env:SPONSORSCAN_SOURCE) {
-    Write-Host "SponsorScan is already installed in $InstallDir, so this updates it."
+    Write-Host "sponsorscan is already installed in $InstallDir, so this updates it."
     & $Launcher update
     return
 }
@@ -42,7 +42,7 @@ $Tmp = Join-Path $InstallDir ('.install-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $Tmp | Out-Null
 
 try {
-    Write-Host "Installing SponsorScan into $InstallDir"
+    Write-Host "Installing sponsorscan into $InstallDir"
 
     Write-Host "  1/4  uv $UvVersion"
     $env:UV_UNMANAGED_INSTALL = $Bin
@@ -53,7 +53,7 @@ try {
         throw "uv could not be downloaded from astral.sh. If your network blocks it, install from source: https://github.com/$Repo#install-from-source"
     }
 
-    Write-Host "  2/4  SponsorScan's code"
+    Write-Host "  2/4  sponsorscan's code"
     $App = Join-Path $Tmp 'app'
     if ($env:SPONSORSCAN_SOURCE) {
         New-Item -ItemType Directory -Path $App | Out-Null
@@ -103,13 +103,13 @@ try {
     }
     $env:Path = "$Bin;$env:Path"
 } catch {
-    throw "SponsorScan could not be installed: $($_.Exception.Message)"
+    throw "sponsorscan could not be installed: $($_.Exception.Message)"
 } finally {
     Remove-Item -Recurse -Force $Tmp -ErrorAction SilentlyContinue
 }
 
 Write-Host ""
-Write-Host "SponsorScan is installed in $InstallDir"
+Write-Host "sponsorscan is installed in $InstallDir"
 Write-Host "  Open it from a new terminal:          sponsorscan dashboard"
 Write-Host "  It updates itself once a day. Undo:   sponsorscan update --undo"
 Write-Host "  Something not working?               sponsorscan doctor"

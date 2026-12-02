@@ -1,4 +1,4 @@
-# SponsorScan installer and self-updating install
+# sponsorscan installer and self-updating install
 
 Date: 2026-11-28
 Status: approved design, not yet implemented
@@ -55,7 +55,7 @@ boards for weeks.
   bin/updater.py                   the updater's own copy, refreshed after each update
   bin/uv                           a private copy of uv
   python/                          Python 3.12, installed by uv
-  .venv/                           SponsorScan's dependencies
+  .venv/                           sponsorscan's dependencies
   app/                             the code of one commit of main
   app.previous/                    the code before the last update, for --undo
   .sponsorscan-install.json        installed commit, last check, skipped commit
@@ -68,8 +68,8 @@ boards for weeks.
 so an update replaces `app/` as a whole and never has to tell the user's files
 from the shipped ones.
 
-The command changes into the install folder before running SponsorScan. Every
-path SponsorScan already resolves against the working directory (the database,
+The command changes into the install folder before running sponsorscan. Every
+path sponsorscan already resolves against the working directory (the database,
 `profiles/`, the dashboard workspace, state files, report CSVs) therefore lands
 in the data folder from any terminal, with no change to those code paths. The
 cost is that a relative path the user passes, such as `report --out x.csv`,
@@ -77,7 +77,7 @@ also lands there; every command that writes a file prints its full path, so the
 file is never hard to find.
 
 uv, its Python and its cache all live inside the folder (`UV_INSTALL_DIR`,
-`UV_PYTHON_INSTALL_DIR`, `UV_CACHE_DIR`), so removing SponsorScan means removing
+`UV_PYTHON_INSTALL_DIR`, `UV_CACHE_DIR`), so removing sponsorscan means removing
 one folder and one PATH entry.
 
 ### 2. The company list
@@ -105,7 +105,7 @@ public repository, so the script anyone runs is the one they can read there.
 
 Steps, the same on both:
 
-1. Choose the folder (`SPONSORSCAN_HOME` or `~/.sponsorscan`). If SponsorScan is
+1. Choose the folder (`SPONSORSCAN_HOME` or `~/.sponsorscan`). If sponsorscan is
    already installed there, run an update instead and stop.
 2. Download uv at a pinned version into `bin/`, without letting uv's installer
    edit PATH.
@@ -147,7 +147,7 @@ The command runs in two phases on each start:
 2. **Swap** (the launcher, after Python exits). If `app.next/` is complete, it
    renames `app/` to `app.previous/` (replacing the older one) and `app.next/` to
    `app/`, records the new commit, and prints one line:
-   `Updated SponsorScan to 9c1e2a7 (Nov 28).` The swap happens outside Python
+   `Updated sponsorscan to 9c1e2a7 (Nov 28).` The swap happens outside Python
    because Windows will not rename a folder whose files are open.
 
 Then the requested command runs on the current code.

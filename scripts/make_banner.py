@@ -1,7 +1,7 @@
 """Redraw the startup banner's art from the logo, into banner.py.
 
 A tool for whoever changes the logo, not part of a run. It needs Pillow, which
-SponsorScan itself does not: the banner stores the result as text.
+sponsorscan itself does not: the banner stores the result as text.
 
     pip install pillow
     python scripts/make_banner.py path/to/org-avatar.png [path/to/font.ttf]

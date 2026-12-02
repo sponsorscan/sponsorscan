@@ -465,7 +465,7 @@ def cmd_load_lca(args):
     if not args.latest and not paths:
         raise SystemExit(
             "Provide one or more disclosure files, pass --latest to resolve the newest "
-            "ones from the DOL site, or pass --prebuilt for the table SponsorScan "
+            "ones from the DOL site, or pass --prebuilt for the table sponsorscan "
             "publishes.")
 
     sources = _resolve_latest_lca() if args.latest else paths
@@ -2037,7 +2037,7 @@ def main():
                         "instead of passing paths")
     a.add_argument("--prebuilt", nargs="?", const=PREBUILT_LCA_URL, default=None,
                    metavar="POINTER",
-                   help="Load the employer table SponsorScan publishes each quarter, "
+                   help="Load the employer table sponsorscan publishes each quarter, "
                         "in seconds instead of minutes (or the lca.json at POINTER)")
     a.add_argument("--replace", action="store_true",
                    help="Clear the filings already loaded first: H-1B before the first "

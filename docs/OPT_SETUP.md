@@ -1,6 +1,6 @@
 # OPT and STEM OPT Setup
 
-This guide explains how to configure SponsorScan for a candidate using OPT or
+This guide explains how to configure sponsorscan for a candidate using OPT or
 STEM OPT work authorization.
 
 The OPT profile keeps roles that may be compatible with temporary employment
@@ -54,7 +54,7 @@ At minimum, update:
 }
 ```
 
-Use a short, unique `profile_id` because SponsorScan may use it when naming
+Use a short, unique `profile_id` because sponsorscan may use it when naming
 state files and report outputs.
 
 ## 3. Configure work-authorization rules
@@ -93,7 +93,7 @@ should not automatically remove a posting from an OPT-oriented report. A
 candidate may already have temporary employment authorization and may not need
 immediate sponsorship.
 
-SponsorScan should still reject language such as:
+sponsorscan should still reject language such as:
 
 ```text
 We are unable to sponsor now or in the future.

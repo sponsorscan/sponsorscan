@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs SponsorScan for this user, with nothing to set up first:
+# Installs sponsorscan for this user, with nothing to set up first:
 #
 #     curl -LsSf https://sponsorscan.org/install.sh | sh
 #
@@ -25,7 +25,7 @@ export UV_PYTHON_PREFERENCE=only-managed
 
 say() { printf '%s\n' "$*"; }
 fail() {
-  printf '\nSponsorScan could not be installed: %s\n' "$*" >&2
+  printf '\nsponsorscan could not be installed: %s\n' "$*" >&2
   exit 1
 }
 need() { command -v "$1" >/dev/null 2>&1 || fail "it needs \`$1\`. Install it with your package manager and run this again."; }
@@ -34,7 +34,7 @@ need curl
 need tar
 
 if [ -f "$HOME_DIR/app/.sponsorscan-commit" ] && [ -z "${SPONSORSCAN_SOURCE:-}" ]; then
-  say "SponsorScan is already installed in $HOME_DIR, so this updates it."
+  say "sponsorscan is already installed in $HOME_DIR, so this updates it."
   exec "$BIN/sponsorscan" update
 fi
 
@@ -43,13 +43,13 @@ mkdir -p "$BIN"
 TMP="$(mktemp -d "$HOME_DIR/.install-XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 
-say "Installing SponsorScan into $HOME_DIR"
+say "Installing sponsorscan into $HOME_DIR"
 
 say "  1/4  uv $UV_VERSION"
 curl -LsSf "https://astral.sh/uv/$UV_VERSION/install.sh" | env UV_UNMANAGED_INSTALL="$BIN" sh >/dev/null \
   || fail "uv could not be downloaded from astral.sh. If your network blocks it, install from source: https://github.com/$REPO#install-from-source"
 
-say "  2/4  SponsorScan's code"
+say "  2/4  sponsorscan's code"
 if [ -n "${SPONSORSCAN_SOURCE:-}" ]; then
   mkdir "$TMP/app"
   # Both spellings of each pattern: GNU tar and macOS's bsdtar match them differently.
@@ -81,21 +81,21 @@ chmod +x "$BIN/sponsorscan"
 cp "$HOME_DIR/app/updater.py" "$BIN/updater.py"
 printf '{"last_check": %s}\n' "$(date +%s)" > "$HOME_DIR/.sponsorscan-install.json"
 
-LINE="export PATH=\"$BIN:\$PATH\"  # added by SponsorScan"
+LINE="export PATH=\"$BIN:\$PATH\"  # added by sponsorscan"
 for rc in "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.profile"; do
   if [ -f "$rc" ] || { [ "$rc" = "$HOME/.zshrc" ] && [ "$(basename "${SHELL:-}")" = zsh ]; }; then
-    grep -q '# added by SponsorScan' "$rc" 2>/dev/null || printf '\n%s\n' "$LINE" >> "$rc"
+    grep -qi '# added by sponsorscan' "$rc" 2>/dev/null || printf '\n%s\n' "$LINE" >> "$rc"
   fi
 done
 if [ -d "$HOME/.config/fish" ]; then
   mkdir -p "$HOME/.config/fish/conf.d"
-  printf 'fish_add_path %s  # added by SponsorScan\n' "$BIN" > "$HOME/.config/fish/conf.d/sponsorscan.fish"
+  printf 'fish_add_path %s  # added by sponsorscan\n' "$BIN" > "$HOME/.config/fish/conf.d/sponsorscan.fish"
 fi
 
 rm -rf "$TMP"
 trap - EXIT
 say ""
-say "SponsorScan is installed in $HOME_DIR"
+say "sponsorscan is installed in $HOME_DIR"
 say "  Open it from a new terminal:          sponsorscan dashboard"
 say "  It updates itself once a day. Undo:   sponsorscan update --undo"
 say "  Something not working?               sponsorscan doctor"
