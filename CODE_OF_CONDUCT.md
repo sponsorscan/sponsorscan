@@ -48,9 +48,10 @@ an individual is officially representing the project in public spaces.
 ## Reporting
 
 Report instances of abusive, harassing, or otherwise unacceptable behavior to
-the maintainer, [@pruhnav](https://github.com/pruhnav), through a private
-channel on GitHub. All complaints will be reviewed and investigated promptly
-and fairly, and the privacy and security of the reporter will be respected.
+the maintainer, [@pruhnav](https://github.com/pruhnav), by email at
+[support@sponsorscan.org](mailto:support@sponsorscan.org). All complaints will
+be reviewed and investigated promptly and fairly, and the privacy and security
+of the reporter will be respected.
 
 ## Enforcement guidelines
 
