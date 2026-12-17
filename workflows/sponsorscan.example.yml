@@ -12,6 +12,12 @@ on:
 permissions:
   contents: write
 
+# Never run two copies against the same branch at once, or their state-file
+# commits race on git pull --rebase.
+concurrency:
+  group: sponsorscan-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   report:
     runs-on: ubuntu-latest
@@ -32,12 +38,12 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -52,7 +58,7 @@ jobs:
       - name: Check whether the profile needs LCA data
         id: profile
         run: |
-          python -c "from profile_loader import load_profile, needs_sponsorship; print('lca=' + str(needs_sponsorship(load_profile('$PROFILE_PATH'))).lower())" >> "$GITHUB_OUTPUT"
+          python -c "import os; from profile_loader import load_profile, needs_sponsorship; print('lca=' + str(needs_sponsorship(load_profile(os.environ['PROFILE_PATH']))).lower())" >> "$GITHUB_OUTPUT"
 
       # The LCA data changes quarterly, so the cache is keyed by month: the first
       # run of each month tries a refresh, and the rest reuse it. The older
@@ -64,7 +70,7 @@ jobs:
       - name: Restore sponsorscan database cache
         id: db-cache
         if: steps.profile.outputs.lca == 'true'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: sponsorscan.db
           key: ${{ steps.lca-key.outputs.key }}
@@ -109,14 +115,16 @@ jobs:
 
       - name: Save sponsorscan database cache
         if: steps.load-lca.outputs.fresh == 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: sponsorscan.db
           key: ${{ steps.lca-key.outputs.key }}
 
+      # Workday blocks GitHub's runner IPs; skipping it keeps every scheduled
+      # alert free of 26 failed-board warnings. Run fetch-jobs locally for Workday.
       - name: Fetch current job postings
         run: |
-          python sponsorscan.py fetch-jobs --replace
+          python sponsorscan.py fetch-jobs --replace --skip-providers workday
 
       - name: Generate personalized report
         run: |
@@ -160,7 +168,7 @@ jobs:
           python scripts/send_telegram.py
 
       - name: Upload report artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: sponsorscan-reports-${{ github.run_number }}
           path: |
@@ -171,7 +179,11 @@ jobs:
 
       - name: Commit updated state
         run: |
-          if git diff --quiet -- "$STATE_FILE"; then
+          # .gitignore excludes .sponsorscan_*_state.json for local clones, so
+          # stage with -f before checking for changes; otherwise a fresh setup
+          # never commits its first state file and re-alerts on every run.
+          git add -f -- "$STATE_FILE"
+          if git diff --cached --quiet -- "$STATE_FILE"; then
             echo "State file did not change."
             exit 0
           fi
@@ -179,7 +191,6 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git add "$STATE_FILE"
           git commit -m "chore: update sponsorscan state"
 
           git pull --rebase origin "${GITHUB_REF_NAME}"

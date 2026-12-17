@@ -12,6 +12,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   install:
     strategy:
@@ -23,11 +27,12 @@ jobs:
     env:
       SPONSORSCAN_SOURCE: ${{ github.workspace }}
       SPONSORSCAN_NO_START: "1"
-      GITHUB_TOKEN: ${{ github.token }}
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       # The runner context is not available in job-level env, and the path
       # needs the system's own separator, so a step sets it for the rest.
@@ -48,6 +53,9 @@ jobs:
       - name: Use the command from another folder (macOS and Linux)
         if: runner.os != 'Windows'
         working-directory: ${{ runner.temp }}
+        env:
+          # Scoped to the update check only so the remote uv installer never sees it.
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           cmd="$SPONSORSCAN_HOME/bin/sponsorscan"
           commit() { cat "$SPONSORSCAN_HOME/app/.sponsorscan-commit"; }
@@ -68,6 +76,8 @@ jobs:
         if: runner.os == 'Windows'
         shell: cmd
         working-directory: ${{ runner.temp }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           call "%SPONSORSCAN_HOME%\bin\sponsorscan.cmd" --help || exit /b 1
           call "%SPONSORSCAN_HOME%\bin\sponsorscan.cmd" doctor > doctor.txt
