@@ -25,7 +25,9 @@ This module intentionally contains no secrets and can be committed safely.
 
 from __future__ import annotations
 
+import copy
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -87,9 +89,10 @@ class ProfileError(ValueError):
 
 def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
     """
-    Recursively merge override into base without mutating either input.
+    Recursively merge override into base without mutating either input or
+    sharing mutable container references with DEFAULT_PROFILE.
     """
-    result = dict(base)
+    result = copy.deepcopy(base)
 
     for key, value in override.items():
         if (
@@ -99,9 +102,17 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
         ):
             result[key] = _deep_merge(result[key], value)
         else:
-            result[key] = value
+            result[key] = copy.deepcopy(value)
 
     return result
+
+
+def _is_bool_for_number(value: Any, expected_type: type | tuple[type, ...]) -> bool:
+    if not isinstance(value, bool):
+        return False
+    if expected_type is bool:
+        return False
+    return not (isinstance(expected_type, tuple) and bool in expected_type)
 
 
 def _require_type(
@@ -109,7 +120,8 @@ def _require_type(
     key: str,
     expected_type: type | tuple[type, ...],
 ) -> None:
-    if not isinstance(profile.get(key), expected_type):
+    val = profile.get(key)
+    if not isinstance(val, expected_type) or _is_bool_for_number(val, expected_type):
         expected_name = (
             ", ".join(t.__name__ for t in expected_type)
             if isinstance(expected_type, tuple)
@@ -159,7 +171,7 @@ def validate_profile(profile: dict[str, Any]) -> None:
     if profile["minimum_score"] < 0:
         raise ProfileError("Profile field 'minimum_score' cannot be negative.")
 
-    if profile["report_hours"] <= 0:
+    if not math.isfinite(profile["report_hours"]) or profile["report_hours"] <= 0:
         raise ProfileError("Profile field 'report_hours' must be greater than 0.")
 
     for role in profile["target_roles"]:
@@ -168,13 +180,30 @@ def validate_profile(profile: dict[str, Any]) -> None:
                 "Every entry in 'target_roles' must be a non-empty string."
             )
 
+    for field in ("preferred_locations", "preferred_companies"):
+        for item in profile[field]:
+            if not isinstance(item, str) or not item.strip():
+                raise ProfileError(
+                    f"Every entry in '{field}' must be a non-empty string."
+                )
+
+    for tier, companies in profile["company_tiers"].items():
+        if not isinstance(tier, str) or not isinstance(companies, list):
+            raise ProfileError(
+                "Profile field 'company_tiers' must map tier names to lists of companies."
+            )
+        if any(not isinstance(c, str) or not c.strip() for c in companies):
+            raise ProfileError(
+                f"Every company in company_tiers['{tier}'] must be a non-empty string."
+            )
+
     for skill, weight in profile["skills"].items():
         if not isinstance(skill, str) or not skill.strip():
             raise ProfileError(
                 "Every skill name in 'skills' must be a non-empty string."
             )
 
-        if not isinstance(weight, int) or weight < 0:
+        if isinstance(weight, bool) or not isinstance(weight, int) or weight < 0:
             raise ProfileError(
                 f"Skill weight for '{skill}' must be a non-negative integer."
             )
@@ -202,6 +231,20 @@ def validate_profile(profile: dict[str, Any]) -> None:
         raise ProfileError(
             f"Profile field 'output_files' is missing: {missing}."
         )
+    for out_key, out_val in profile["output_files"].items():
+        if not isinstance(out_val, str) or not out_val.strip():
+            raise ProfileError(
+                f"Profile output_files['{out_key}'] must be a non-empty string."
+            )
+        if any(ch in out_val for ch in ("\n", "\r", "\x00")):
+            raise ProfileError(
+                f"Profile output_files['{out_key}'] contains invalid characters."
+            )
+        normalized_parts = out_val.replace("\\", "/").split("/")
+        if ".." in normalized_parts:
+            raise ProfileError(
+                f"Profile output_files['{out_key}'] cannot contain '..'."
+            )
 
     for key in ("email_enabled", "google_sheets_enabled"):
         if not isinstance(profile["notifications"].get(key), bool):
@@ -284,20 +327,49 @@ def authorization_warnings(profile):
     auth = profile.get("work_authorization")
     warnings = []
 
-    if auth in ("us_citizen", "permanent_resident"):
+    if auth == "us_citizen":
         if profile.get("reject_citizenship_required", True):
             warnings.append(
-                f"work_authorization is '{auth}' but reject_citizenship_required "
+                "work_authorization is 'us_citizen' but reject_citizenship_required "
                 "is true, so citizen-only postings will still be dropped.")
         if profile.get("reject_permanent_authorization_required", True):
             warnings.append(
-                f"work_authorization is '{auth}' but "
+                "work_authorization is 'us_citizen' but "
                 "reject_permanent_authorization_required is true, so postings "
                 "requiring permanent authorization will still be dropped.")
+        if profile.get("reject_opt_excluded") is True:
+            warnings.append(
+                "work_authorization is 'us_citizen' but reject_opt_excluded is "
+                "true, so postings that exclude OPT will still be dropped.")
+    elif auth == "permanent_resident":
+        # Permanent residents (Green Card holders) satisfy permanent work
+        # authorization, but are not U.S. citizens.
+        if profile.get("reject_permanent_authorization_required", True):
+            warnings.append(
+                "work_authorization is 'permanent_resident' but "
+                "reject_permanent_authorization_required is true, so postings "
+                "requiring permanent authorization will still be dropped.")
+        if profile.get("reject_opt_excluded") is True:
+            warnings.append(
+                "work_authorization is 'permanent_resident' but reject_opt_excluded "
+                "is true, so postings that exclude OPT will still be dropped.")
     elif auth in ("opt", "stem_opt"):
         if not profile.get("reject_citizenship_required", True):
             warnings.append(
                 f"work_authorization is '{auth}' but reject_citizenship_required "
                 "is false, so citizen-only postings will be kept.")
+        if not profile.get("reject_permanent_authorization_required", True):
+            warnings.append(
+                f"work_authorization is '{auth}' but "
+                "reject_permanent_authorization_required is false, so postings "
+                "requiring permanent authorization will be kept.")
+        if not profile.get("reject_opt_excluded", True):
+            warnings.append(
+                f"work_authorization is '{auth}' but reject_opt_excluded is false, "
+                "so postings that exclude OPT will be kept.")
+        if not profile.get("reject_no_future_sponsorship", True):
+            warnings.append(
+                f"work_authorization is '{auth}' but reject_no_future_sponsorship "
+                "is false, so postings that refuse future sponsorship will be kept.")
 
     return warnings

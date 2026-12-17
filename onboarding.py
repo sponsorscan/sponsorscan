@@ -27,11 +27,8 @@ from datetime import date, datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
-import yaml
-
 from profile_loader import (
     DEFAULT_PROFILE,
-    NO_SPONSORSHIP_NEEDED,
     ProfileError,
     authorization_warnings,
     load_profile,
@@ -165,7 +162,8 @@ def warn_stale_jobs(con, today: date) -> CheckResult:
     try:
         newest = con.execute(
             "SELECT MAX(posted) FROM jobs WHERE posted IS NOT NULL "
-            "AND posted <> ''").fetchone()[0]
+            "AND posted GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'"
+        ).fetchone()[0]
     except Exception:
         newest = None
 
@@ -177,7 +175,7 @@ def warn_stale_jobs(con, today: date) -> CheckResult:
     except ValueError:
         return CheckResult("Posting freshness", "OK", "No usable posting dates")
 
-    age = (today - newest_date).days
+    age = max(0, (today - newest_date).days)
     described = f"Newest posting is {age} day{'' if age == 1 else 's'} old"
     if age > STALE_AFTER_DAYS:
         return CheckResult(
@@ -219,59 +217,93 @@ def warn_empty_targeting(profile) -> CheckResult:
 def warn_notification_env(profile, env, modules=SHEETS_MODULES) -> CheckResult:
     """Notifications are enabled in the profile but unconfigured in the shell."""
     notifications = profile.get("notifications") or {}
+    problems, remedy = [], None
     missing, guides = [], []
     if notifications.get("email_enabled"):
-        unset = [k for k in EMAIL_ENV if not env.get(k)]
+        unset = [k for k in EMAIL_ENV if not (env.get(k) or "").strip()]
         missing += unset
         if unset:
             guides.append("docs/EMAIL_SETUP.md")
     if notifications.get("google_sheets_enabled"):
-        unset = [k for k in SHEETS_ENV if not env.get(k)]
+        unset = [k for k in SHEETS_ENV if not (env.get(k) or "").strip()]
         missing += unset
         if unset:
             guides.append("docs/GOOGLE_SHEETS_SETUP.md")
 
     if missing:
-        return CheckResult(
-            "Notification config", "WARN",
+        problems.append(
             "Enabled in the profile but unset: " + ", ".join(missing)
-            + ". Setup steps: " + " and ".join(guides))
+            + ". Setup steps: " + " and ".join(guides)
+        )
 
-    # Telegram has no profile switch: its two variables are the switch. One
-    # without the other is a setup stopped halfway, usually before the chat ID.
-    telegram = [k for k in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID") if env.get(k)]
+    # Check whether a file path in GOOGLE_SERVICE_ACCOUNT_JSON actually exists.
+    sa_raw = (env.get("GOOGLE_SERVICE_ACCOUNT_JSON") or "").strip().strip('"').strip("'")
+    if sa_raw and not sa_raw.startswith("{"):
+        try:
+            exists = Path(sa_raw).expanduser().is_file()
+        except OSError:
+            exists = False
+        if not exists:
+            problems.append(
+                f"GOOGLE_SERVICE_ACCOUNT_JSON points to '{sa_raw}', which does not exist."
+            )
+
+    # Telegram has no profile switch: its two variables are the switch.
+    telegram = [k for k in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID") if (env.get(k) or "").strip()]
     if len(telegram) == 1:
-        unset = "TELEGRAM_CHAT_ID" if telegram == ["TELEGRAM_BOT_TOKEN"] else "TELEGRAM_BOT_TOKEN"
-        return CheckResult(
-            "Notification config", "WARN",
-            f"{telegram[0]} is set but {unset} is not. Run "
-            "python scripts/send_telegram.py --find-chat to get the chat ID. "
-            "Setup steps: docs/TELEGRAM_SETUP.md")
+        if telegram == ["TELEGRAM_BOT_TOKEN"]:
+            problems.append(
+                "TELEGRAM_BOT_TOKEN is set but TELEGRAM_CHAT_ID is not. Run "
+                "python scripts/send_telegram.py --find-chat to get the chat ID. "
+                "Setup steps: docs/TELEGRAM_SETUP.md"
+            )
+        else:
+            problems.append(
+                "TELEGRAM_CHAT_ID is set but TELEGRAM_BOT_TOKEN is not. Copy "
+                "the bot token from @BotFather and save it with `sponsorscan secrets`. "
+                "Setup steps: docs/TELEGRAM_SETUP.md"
+            )
 
-    if notifications.get("google_sheets_enabled") and any(
-            importlib.util.find_spec(m) is None for m in modules):
-        return CheckResult(
-            "Notification config", "WARN",
-            "Google Sheets is enabled but its client libraries are not installed",
-            "pip install -r requirements-sheets.txt")
+    sheets_active = notifications.get("google_sheets_enabled") or all(
+        (env.get(k) or "").strip() for k in SHEETS_ENV
+    )
+    if sheets_active and any(importlib.util.find_spec(m) is None for m in modules):
+        problems.append(
+            "Google Sheets is enabled but its client libraries are not installed"
+        )
+        remedy = "pip install -r requirements-sheets.txt"
+
+    if problems:
+        return CheckResult("Notification config", "WARN", " ".join(problems), remedy)
     return CheckResult("Notification config", "OK", "Nothing missing")
 
 
 def check_companies_file(path) -> CheckResult:
     """`companies.yaml` parses and lists at least one board."""
     path = Path(path)
-    if not path.exists():
+    if not path.is_file():
         return CheckResult(
             "Company list", "FAIL", f"{path} not found",
             "python sponsorscan.py discover")
 
     try:
+        import yaml
+    except ImportError:
+        return CheckResult(
+            "Company list", "FAIL", "PyYAML is not installed, so companies.yaml cannot be read",
+            "pip install -r requirements.txt")
+
+    try:
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    except yaml.YAMLError as exc:
+    except (yaml.YAMLError, OSError, UnicodeDecodeError) as exc:
         return CheckResult("Company list", "FAIL", f"{path} is not valid YAML: {exc}")
 
+    if not isinstance(data, dict):
+        return CheckResult("Company list", "FAIL", f"{path} must contain a YAML mapping")
     providers = data.get("companies") or {}
-    total = sum(len(entries or []) for entries in providers.values())
+    if not isinstance(providers, dict):
+        return CheckResult("Company list", "FAIL", f"{path} has an invalid 'companies' section")
+    total = sum(len(entries or []) for entries in providers.values() if isinstance(entries, list))
     if not total:
         return CheckResult(
             "Company list", "FAIL", f"{path} lists no boards",
@@ -308,15 +340,18 @@ def warn_optional_dependencies(modules=OPTIONAL_MODULES) -> CheckResult:
 
 
 def check_database(path, profile=None) -> CheckResult:
-    """The SQLite file exists. Its contents are judged by the later checks."""
+    """The SQLite file exists and is readable. Its contents are judged by later checks."""
     from profile_loader import needs_sponsorship
 
     path = Path(path)
     if not path.exists():
         # Whichever command runs first creates the file. A profile that needs
         # no sponsorship never loads LCA data, so fetch-jobs is its first step.
-        first = "python sponsorscan.py load-lca --prebuilt --replace"             if needs_sponsorship(profile) else "python sponsorscan.py fetch-jobs --replace"
+        first = "python sponsorscan.py load-lca --prebuilt --replace" \
+            if needs_sponsorship(profile) else "python sponsorscan.py fetch-jobs --replace"
         return CheckResult("Database", "FAIL", f"{path} not found", first)
+    if not path.is_file():
+        return CheckResult("Database", "FAIL", f"{path} is a folder, not a SQLite database file")
     size_mb = path.stat().st_size / (1024 * 1024)
     return CheckResult("Database", "OK", f"{path.name} ({size_mb:.1f} MB)")
 
@@ -372,13 +407,21 @@ def run_checks(db_path, companies_path, profile_path, env, today) -> list[CheckR
     results.append(db_result)
 
     if db_result.status == "OK":
-        con = sqlite3.connect(db_path)
         try:
-            results.append(check_lca_loaded(con, profile))
-            results.append(check_jobs_fetched(con))
-            results.append(warn_stale_jobs(con, today=today))
-        finally:
-            con.close()
+            con = sqlite3.connect(f"{Path(db_path).resolve().as_uri()}?mode=ro", uri=True)
+            try:
+                con.execute("PRAGMA schema_version").fetchone()
+                results.append(check_lca_loaded(con, profile))
+                results.append(check_jobs_fetched(con))
+                results.append(warn_stale_jobs(con, today=today))
+            finally:
+                con.close()
+        except sqlite3.Error as exc:
+            results[-1] = CheckResult(
+                "Database", "FAIL",
+                f"{Path(db_path).name} is not a readable SQLite database ({exc})",
+                "python sponsorscan.py load-lca --prebuilt --replace",
+            )
 
     results.append(check_companies_file(companies_path))
 
@@ -439,11 +482,18 @@ def build_profile(name, profile_id, work_authorization, target_roles, skills,
         },
     })
     # The defaults are written for someone who needs sponsorship. Left as they
-    # are, a citizen's profile would drop citizen-only postings, and `doctor`
-    # would flag the wizard's own output as contradictory.
-    if work_authorization in NO_SPONSORSHIP_NEEDED:
+    # are, a citizen's profile would drop citizen-only postings, and a
+    # permanent resident's profile would drop permanent-authorization postings.
+    if work_authorization == "us_citizen":
         profile.update({
             "reject_citizenship_required": False,
+            "reject_permanent_authorization_required": False,
+            "reject_opt_excluded": False,
+            "reject_no_future_sponsorship": False,
+        })
+    elif work_authorization == "permanent_resident":
+        profile.update({
+            "reject_citizenship_required": True,
             "reject_permanent_authorization_required": False,
             "reject_opt_excluded": False,
             "reject_no_future_sponsorship": False,
@@ -480,10 +530,14 @@ def collect_answers(ask, notify=None) -> dict:
     menu = "\n".join(f"  {i}) {choice}"
                      for i, choice in enumerate(WORK_AUTHORIZATION_CHOICES, 1))
     auth_answer = asked(f"Work authorization\n{menu}\nChoose", "1")
-    index = _as_number(auth_answer, 1, int)
-    if not 1 <= index <= len(WORK_AUTHORIZATION_CHOICES):
-        index = 1
-    work_authorization = WORK_AUTHORIZATION_CHOICES[index - 1]
+    lowered_auth = auth_answer.strip().lower()
+    if lowered_auth in WORK_AUTHORIZATION_CHOICES:
+        work_authorization = lowered_auth
+    else:
+        index = _as_number(auth_answer, 1, int)
+        if not 1 <= index <= len(WORK_AUTHORIZATION_CHOICES):
+            index = 1
+        work_authorization = WORK_AUTHORIZATION_CHOICES[index - 1]
 
     roles = _split_list(asked(
         "Target roles, comma-separated\n  default: "
@@ -505,10 +559,10 @@ def collect_answers(ask, notify=None) -> dict:
             "2")
         skills[skill] = skill_weight(rating)
 
-    for name in unknown_skills(skills):
-        suggestion = suggest_skill(name)
+    for skill_name in unknown_skills(skills):
+        suggestion = suggest_skill(skill_name)
         hint = f" Did you mean {suggestion}?" if suggestion else ""
-        notify(f"  note: '{name}' has no built-in pattern, so it is matched "
+        notify(f"  note: '{skill_name}' has no built-in pattern, so it is matched "
                f"literally against posting text.{hint}")
 
     locations = _split_list(asked(
@@ -516,7 +570,13 @@ def collect_answers(ask, notify=None) -> dict:
 
     max_experience = _as_number(
         asked("Maximum years of experience a posting may require", "1"), 1, int)
+    if max_experience < 0:
+        notify("  note: negative experience is not valid; using 0.")
+        max_experience = 0
     report_hours = _as_number(asked("Report window in hours", "48"), 48, int)
+    if report_hours <= 0:
+        notify("  note: report window must be positive; using 48.")
+        report_hours = 48
 
     # Asked here so the profile records the choice and `doctor` checks it.
     # The browser steps themselves come from setup_guide once the file is saved.
@@ -564,14 +624,18 @@ def run_setup(ask, profiles_dir="profiles", notify=None) -> Path:
     profiles_dir = Path(profiles_dir)
     path = profiles_dir / f"{answers['profile_id']}.json"
 
-    if path.exists():
+    suffix = 2
+    while path.exists():
         reply = (ask(f"{path} already exists. Overwrite? (y/N)", "n") or "n").strip().lower()
-        if not reply.startswith("y"):
-            replacement = slugify(
-                (ask("Use a different id", f"{answers['profile_id']}_2") or "").strip()
-                or f"{answers['profile_id']}_2")
-            answers["profile_id"] = replacement
-            path = profiles_dir / f"{replacement}.json"
+        if reply.startswith("y"):
+            break
+        suggested = f"{answers['profile_id']}_{suffix}"
+        suffix += 1
+        replacement = slugify(
+            (ask("Use a different id", suggested) or "").strip() or suggested
+        )
+        answers["profile_id"] = replacement
+        path = profiles_dir / f"{replacement}.json"
 
     return save_profile(build_profile(**answers), path)
 
@@ -584,15 +648,22 @@ def _shell_quote(value, windows):
 
 def _shell_lines(env, windows) -> list[str]:
     """Set each variable in the user's shell. A None value is a hidden prompt,
-    so a password never lands in the command history."""
+    so a password never lands in the command history or echoes on screen."""
     lines = []
     for key, value in env:
         if windows:
-            lines.append(f'$env:{key} = Read-Host "{key}"' if value is None
-                         else f'$env:{key} = {_shell_quote(value, windows)}')
+            lines.append(
+                f'$env:{key} = [Net.NetworkCredential]::new(\'\', (Read-Host "{key}" -AsSecureString)).Password'
+                if value is None
+                else f'$env:{key} = {_shell_quote(value, windows)}'
+            )
         else:
-            lines.append(f'read -s -p "{key}: " {key}; echo; export {key}'
-                         if value is None else f'export {key}={_shell_quote(value, windows)}')
+            # Works in both bash and macOS default zsh (where `read -p` means coprocess).
+            lines.append(
+                f'printf "%s: " "{key}"; read -s -r {key}; echo; export {key}'
+                if value is None
+                else f'export {key}={_shell_quote(value, windows)}'
+            )
     return lines
 
 
@@ -604,11 +675,17 @@ def _profile_file_command(profile, profile_path, windows) -> list[str]:
     """Copy a profile outside profiles/ (the dashboard keeps its own) into the
     folder the workflow reads, then add it past .gitignore."""
     target = f"profiles/{profile['profile_id']}.json"
+    quoted_target = (
+        target if re.fullmatch(r"[A-Za-z0-9_./-]+", target)
+        else _shell_quote(target, windows)
+    )
     lines = []
     if Path(profile_path).as_posix() != target:
         source = _shell_quote(profile_path, windows)
-        lines.append(f"Copy-Item {source} {target}" if windows else f"cp {source} {target}")
-    return lines + [f"git add -f {target}"]
+        lines.append(
+            f"Copy-Item {source} {quoted_target}" if windows else f"cp {source} {quoted_target}"
+        )
+    return lines + [f"git add -f {quoted_target}"]
 
 
 def setup_sections(profile, profile_path, windows=False, db_path=None) -> list[dict]:
@@ -927,6 +1004,8 @@ def latest_lca_links(html, base_url=DOL_PERFORMANCE_PAGE, count=4) -> list[str]:
     when the DOL restructures the page, and the caller reports the manual path
     rather than failing with a traceback.
     """
+    if count <= 0:
+        return []
     by_quarter = {}
     for link in find_lca_links(html, base_url):
         by_quarter.setdefault((link["fiscal_year"], link["quarter"]), link["url"])
@@ -942,7 +1021,11 @@ def local_filename_for(url) -> str:
     POSIX-shaped, so split on "/" directly.
     """
     path = urlparse(str(url)).path
-    return path.rstrip("/").rsplit("/", 1)[-1] or "lca_download.xlsx"
+    name = path.rstrip("/").rsplit("/", 1)[-1]
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip()
+    if not name or name in (".", ".."):
+        return "lca_download.xlsx"
+    return name
 
 
 # --------------------------------------------------- skill vocabulary guidance
