@@ -125,3 +125,52 @@ def test_doctor_reads_the_saved_settings(tmp_path, monkeypatch):
          "--profile", str(repo / "profiles" / "opt_profile.example.json")],
         capture_output=True, text=True, cwd=str(tmp_path))
     assert "TELEGRAM_BOT_TOKEN is set but TELEGRAM_CHAT_ID is not" in result.stdout + result.stderr
+
+
+def test_save_rejects_newlines_and_invalid_keys(tmp_path):
+    path = tmp_path / "secrets.env"
+    with pytest.raises(ValueError, match="line breaks"):
+        alert_settings.save({"GOOGLE_SERVICE_ACCOUNT_JSON": "a\nPYTHONSTARTUP=evil.py"}, path)
+    with pytest.raises(ValueError, match="line breaks"):
+        alert_settings.save({"GMAIL_ADDRESS": "a\rb"}, path)
+    with pytest.raises(ValueError, match="Invalid setting name"):
+        alert_settings.save({"BAD KEY": "x"}, path)
+    assert not path.exists()
+
+
+def test_environment_ignores_unexpected_keys_in_secrets_file(tmp_path):
+    path = tmp_path / "secrets.env"
+    path.write_text(
+        "TELEGRAM_CHAT_ID=42\nSMTP_HOST=mail.example.com\nPYTHONSTARTUP=/tmp/evil.py\nPATH=/evil\n",
+        encoding="utf-8",
+    )
+    env = alert_settings.environment({"PATH": "/usr/bin"}, path)
+    assert env["TELEGRAM_CHAT_ID"] == "42"
+    assert env["SMTP_HOST"] == "mail.example.com"
+    assert "PYTHONSTARTUP" not in env
+    assert env["PATH"] == "/usr/bin"
+
+
+def test_whitespace_only_terminal_variable_uses_saved_value(tmp_path):
+    path = tmp_path / "secrets.env"
+    alert_settings.save({"TELEGRAM_CHAT_ID": "99"}, path)
+    assert alert_settings.environment({"TELEGRAM_CHAT_ID": "   "}, path)["TELEGRAM_CHAT_ID"] == "99"
+
+
+def test_quoted_paths_are_unquoted_on_load_and_ask(tmp_path):
+    path = tmp_path / "nested" / "secrets.env"
+    alert_settings.save({"GOOGLE_SERVICE_ACCOUNT_JSON": r'"C:\keys\sa.json"'}, path)
+    assert alert_settings.load(path)["GOOGLE_SERVICE_ACCOUNT_JSON"] == r"C:\keys\sa.json"
+
+    values = alert_settings.ask_values(
+        {},
+        ask=lambda p: r'"C:\keys\sa.json"' if "GOOGLE_SERVICE_ACCOUNT_JSON" in p else "",
+        ask_hidden=lambda _p: "",
+    )
+    assert values["GOOGLE_SERVICE_ACCOUNT_JSON"] == r"C:\keys\sa.json"
+
+
+def test_windows_system_exe_resolves_inside_system32(monkeypatch):
+    monkeypatch.setenv("SystemRoot", r"C:\Windows")
+    resolved = alert_settings._windows_system_exe("icacls.exe")
+    assert resolved.lower().endswith(("system32\\icacls.exe", "system32/icacls.exe"))
