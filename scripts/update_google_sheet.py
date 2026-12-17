@@ -43,9 +43,11 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 
@@ -68,6 +70,12 @@ SPREADSHEET_ID_RE = re.compile(r"[A-Za-z0-9_-]{20,}")
 INTEGER_RE = re.compile(r"-?(0|[1-9]\d*)")
 DECIMAL_RE = re.compile(r"-?(0|[1-9]\d*)\.\d+")
 
+# Google Sheets limits and transient retry settings.
+MAX_CELL_CHARS = 50_000
+MAX_SAFE_INT_DIGITS = 15  # Sheets stores numbers as IEEE-754 float64
+SYNC_CHUNK_ROWS = 2000    # keeps each values.batchUpdate well under 10 MB
+RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
+
 
 class SheetsConfigurationError(ValueError):
     """Raised when the Sheets configuration is missing or invalid."""
@@ -83,23 +91,47 @@ def require_env(name: str) -> str:
     return value
 
 
+def _unquote(value: str) -> str:
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
+        return value[1:-1]
+    return value
+
+
 def load_service_account_info(raw: str) -> dict:
     """The key as a dictionary, from its JSON text or from a path to the file.
 
     The usual mistakes each get their own message: a partial paste, a path that
     does not exist, and an OAuth client file downloaded in place of a
-    service-account key.
+    service-account key. Never echoes `raw`, because a truncated paste can still
+    contain the private key.
     """
     raw = raw.strip()
     if not raw.startswith("{"):
-        path = Path(raw).expanduser()
-        if not path.is_file():
+        candidate = _unquote(raw)
+        if not candidate or len(candidate) > 4096 or any(ch in candidate for ch in ("\n", "\r", "\x00")):
             raise SheetsConfigurationError(
                 "GOOGLE_SERVICE_ACCOUNT_JSON is neither JSON nor the path of an "
                 "existing file. Set it to the whole contents of the downloaded "
                 "key file, or to that file's path."
             )
-        raw = path.read_text(encoding="utf-8-sig")
+        try:
+            path = Path(candidate).expanduser()
+            is_file = path.is_file()
+        except OSError:
+            is_file = False
+        if not is_file:
+            raise SheetsConfigurationError(
+                "GOOGLE_SERVICE_ACCOUNT_JSON is neither JSON nor the path of an "
+                "existing file. Set it to the whole contents of the downloaded "
+                "key file, or to that file's path."
+            )
+        try:
+            raw = path.read_text(encoding="utf-8-sig")
+        except OSError:
+            raise SheetsConfigurationError(
+                "GOOGLE_SERVICE_ACCOUNT_JSON points to a file that could not be "
+                "read. Check the file path and permissions."
+            ) from None
 
     try:
         info = json.loads(raw)
@@ -145,12 +177,17 @@ def to_cell(value: str):
     """A CSV value as the cell value to send.
 
     Cells are written with valueInputOption RAW, so a job title beginning with
-    "=" stays text instead of running as a formula.
+    "=" stays text instead of running as a formula. Long numeric IDs stay text
+    because Google Sheets stores numbers as IEEE-754 float64 (15-digit limit).
     """
-    if INTEGER_RE.fullmatch(value):
+    if INTEGER_RE.fullmatch(value) and len(value.lstrip("-")) <= MAX_SAFE_INT_DIGITS:
         return int(value)
     if DECIMAL_RE.fullmatch(value):
-        return float(value)
+        parsed = float(value)
+        if math.isfinite(parsed):
+            return parsed
+    if len(value) > MAX_CELL_CHARS:
+        return value[:MAX_CELL_CHARS - 3] + "..."
     return value
 
 
@@ -222,11 +259,46 @@ def build_structure_requests(existing: dict[str, dict], tabs) -> list[dict]:
     return requests
 
 
+def _column_letter(index: int) -> str:
+    """Convert a 1-based column number to an A1 column name (1 -> A, 27 -> AA)."""
+    letters = []
+    while index > 0:
+        index, rem = divmod(index - 1, 26)
+        letters.append(chr(ord("A") + rem))
+    return "".join(reversed(letters)) or "A"
+
+
+def _retry_delay(exc: Exception, attempt: int) -> float:
+    resp = getattr(exc, "resp", None)
+    headers = resp if isinstance(resp, dict) else getattr(resp, "headers", None)
+    if isinstance(headers, dict):
+        retry_after = headers.get("retry-after") or headers.get("Retry-After")
+        if retry_after is not None:
+            try:
+                return min(max(float(retry_after), 0.0), 30.0)
+            except (TypeError, ValueError):
+                pass
+    return min(float(2 ** attempt), 30.0)
+
+
+def _execute(request, attempts: int = 4):
+    """Execute one Google API request, retrying transient 429/5xx failures."""
+    for attempt in range(attempts):
+        try:
+            return request.execute()
+        except Exception as exc:
+            status = getattr(getattr(exc, "resp", None), "status", None)
+            if status in RETRYABLE_STATUSES and attempt + 1 < attempts:
+                time.sleep(_retry_delay(exc, attempt))
+                continue
+            raise
+
+
 def fetch_spreadsheet(service, spreadsheet_id: str) -> dict:
-    return service.spreadsheets().get(
+    return _execute(service.spreadsheets().get(
         spreadsheetId=spreadsheet_id,
         fields="properties.title,sheets.properties(sheetId,title,gridProperties)",
-    ).execute()
+    ))
 
 
 def existing_tabs(spreadsheet: dict) -> dict[str, dict]:
@@ -243,7 +315,7 @@ def confirm_write_access(service, spreadsheet_id: str, title: str) -> None:
     the real run then cannot write. Setting the title to its current value is a
     write that leaves the spreadsheet as it was.
     """
-    service.spreadsheets().batchUpdate(
+    _execute(service.spreadsheets().batchUpdate(
         spreadsheetId=spreadsheet_id,
         body={"requests": [{
             "updateSpreadsheetProperties": {
@@ -251,33 +323,75 @@ def confirm_write_access(service, spreadsheet_id: str, title: str) -> None:
                 "fields": "title",
             }
         }]},
-    ).execute()
+    ))
+
+
+def _trailing_clear_ranges(existing: dict[str, dict], tabs) -> list[str]:
+    """Ranges to clear *after* writing new values, removing only leftover cells."""
+    ranges = []
+    for title, rows in tabs:
+        quoted = quote_sheet_name(title)
+        if not rows:
+            ranges.append(quoted)
+            continue
+        if title not in existing:
+            continue
+        grid = existing[title].get("gridProperties", {})
+        old_rows = grid.get("rowCount", 0)
+        old_cols = grid.get("columnCount", 0)
+        new_rows = len(rows)
+        new_cols = max((len(row) for row in rows), default=0)
+        if old_rows > new_rows:
+            end_col = _column_letter(max(old_cols, new_cols, 1))
+            ranges.append(f"{quoted}!A{new_rows + 1}:{end_col}{old_rows}")
+        if old_cols > new_cols > 0:
+            start_col = _column_letter(new_cols + 1)
+            end_col = _column_letter(old_cols)
+            ranges.append(f"{quoted}!{start_col}1:{end_col}{new_rows}")
+    return ranges
 
 
 def sync(service, spreadsheet_id: str, tabs) -> str:
-    """Replace each tab's contents with its rows. Returns the spreadsheet title."""
+    """Replace each tab's contents with its rows. Returns the spreadsheet title.
+
+    Writes new values before clearing trailing rows so a failed write leaves
+    the previous data intact instead of a blank spreadsheet.
+    """
     spreadsheet = fetch_spreadsheet(service, spreadsheet_id)
-    requests = build_structure_requests(existing_tabs(spreadsheet), tabs)
+    present = existing_tabs(spreadsheet)
+    requests = build_structure_requests(present, tabs)
 
     spreadsheets = service.spreadsheets()
-    spreadsheets.batchUpdate(
-        spreadsheetId=spreadsheet_id, body={"requests": requests}).execute()
+    _execute(spreadsheets.batchUpdate(
+        spreadsheetId=spreadsheet_id, body={"requests": requests}))
 
-    spreadsheets.values().batchClear(
-        spreadsheetId=spreadsheet_id,
-        body={"ranges": [quote_sheet_name(title) for title, _ in tabs]},
-    ).execute()
-
-    data = [
-        {"range": f"{quote_sheet_name(title)}!A1", "values": rows}
-        for title, rows in tabs
-        if rows
-    ]
-    if data:
-        spreadsheets.values().batchUpdate(
+    # Write in chunks so large reports never exceed Sheets' ~10 MB request cap.
+    pending: list[dict] = []
+    pending_rows = 0
+    for title, rows in tabs:
+        quoted = quote_sheet_name(title)
+        for start in range(0, len(rows), SYNC_CHUNK_ROWS):
+            chunk = rows[start:start + SYNC_CHUNK_ROWS]
+            if pending and pending_rows + len(chunk) > SYNC_CHUNK_ROWS:
+                _execute(spreadsheets.values().batchUpdate(
+                    spreadsheetId=spreadsheet_id,
+                    body={"valueInputOption": "RAW", "data": pending},
+                ))
+                pending, pending_rows = [], 0
+            pending.append({"range": f"{quoted}!A{start + 1}", "values": chunk})
+            pending_rows += len(chunk)
+    if pending:
+        _execute(spreadsheets.values().batchUpdate(
             spreadsheetId=spreadsheet_id,
-            body={"valueInputOption": "RAW", "data": data},
-        ).execute()
+            body={"valueInputOption": "RAW", "data": pending},
+        ))
+
+    clear_ranges = _trailing_clear_ranges(present, tabs)
+    if clear_ranges:
+        _execute(spreadsheets.values().batchClear(
+            spreadsheetId=spreadsheet_id,
+            body={"ranges": clear_ranges},
+        ))
 
     return spreadsheet.get("properties", {}).get("title", spreadsheet_id)
 
@@ -383,9 +497,9 @@ def main(argv=None) -> int:
 
         tabs_config = [
             (os.getenv("ALL_MATCHES_SHEET", "").strip() or DEFAULT_ALL_SHEET,
-             Path(os.getenv("ALL_MATCHES_CSV", "").strip() or DEFAULT_ALL_CSV)),
+             Path(os.getenv("ALL_MATCHES_CSV", "").strip() or DEFAULT_ALL_CSV).expanduser()),
             (os.getenv("NEW_JOBS_SHEET", "").strip() or DEFAULT_NEW_SHEET,
-             Path(os.getenv("NEW_JOBS_CSV", "").strip() or DEFAULT_NEW_CSV)),
+             Path(os.getenv("NEW_JOBS_CSV", "").strip() or DEFAULT_NEW_CSV).expanduser()),
         ]
         if tabs_config[0][0] == tabs_config[1][0]:
             raise SheetsConfigurationError(
@@ -408,7 +522,7 @@ def main(argv=None) -> int:
         print(f"Updated {title}: {counts}.")
         return 0
 
-    except (SheetsConfigurationError, FileNotFoundError) as exc:
+    except (SheetsConfigurationError, FileNotFoundError, csv.Error) as exc:
         print(f"Google Sheets update failed: {exc}", file=sys.stderr)
         return 1
     except Exception as exc:  # the Google libraries raise several unrelated types

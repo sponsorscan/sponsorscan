@@ -19,8 +19,12 @@ from __future__ import annotations
 import getpass
 import os
 import re
+import secrets
 import subprocess
 from pathlib import Path
+
+# Valid environment variable names allowed in secrets.env.
+_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 # (variable, what to ask for, typed without echo)
 FIELDS = (
@@ -42,8 +46,37 @@ ALERTS = {
                ("GOOGLE_SERVICE_ACCOUNT_JSON", "GOOGLE_SPREADSHEET_ID")),
 }
 
+# Settings that environment() will copy from secrets.env into subprocesses.
+# Keeping this allowlisted stops a tampered file from setting PATH, PYTHONSTARTUP,
+# or proxy variables for child commands.
+ALLOWED_ENV_KEYS = frozenset(name for name, _, _ in FIELDS) | frozenset({
+    "SMTP_HOST",
+    "SMTP_PORT",
+    "EMAIL_SUBJECT_PREFIX",
+})
+
 HEADER = ("# sponsorscan alert settings, written by `sponsorscan secrets`.\n"
           "# Readable by you only. Do not share this file or commit it.\n")
+
+
+def _unquote(value: str) -> str:
+    """Strip one pair of matching outer quotes, such as Windows 'Copy as path'."""
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
+        return value[1:-1]
+    return value
+
+
+def _validate_entry(key: str, value: str) -> tuple[str, str]:
+    if not isinstance(key, str) or not _KEY_RE.fullmatch(key):
+        raise ValueError(f"Invalid setting name: {key!r}")
+    if not isinstance(value, str):
+        raise ValueError(f"Setting {key!r} must be a string")
+    if any(ch in value for ch in ("\n", "\r", "\x00")):
+        raise ValueError(
+            f"Setting {key} cannot contain line breaks. Pass a file path for "
+            "multi-line keys such as GOOGLE_SERVICE_ACCOUNT_JSON."
+        )
+    return key, value
 
 
 def default_path() -> Path:
@@ -62,7 +95,8 @@ def load(path=None) -> dict:
         line = line.strip()
         if line and not line.startswith("#") and "=" in line:
             key, value = (part.strip() for part in line.split("=", 1))
-            if key and value:
+            value = _unquote(value)
+            if key and value and _KEY_RE.fullmatch(key):
                 values[key] = value
     return values
 
@@ -70,21 +104,29 @@ def load(path=None) -> dict:
 def environment(base=None, path=None) -> dict:
     """`base` (os.environ by default) with saved settings where it has none.
 
-    An empty variable counts as unset, as GitHub Actions passes a missing
-    secret as an empty string.
+    An empty or whitespace-only variable counts as unset, as GitHub Actions
+    passes a missing secret as an empty string.
     """
     env = dict(os.environ if base is None else base)
     for key, value in load(path).items():
-        if not env.get(key):
+        if key in ALLOWED_ENV_KEYS and not (env.get(key) or "").strip():
             env[key] = value
     return env
 
 
 def save(values, path=None) -> Path:
     """Write `values`, readable by their owner only, replacing the file whole."""
+    validated = {}
+    for key, value in values.items():
+        k, v = _validate_entry(key, value)
+        validated[k] = v
+
     path = Path(path) if path else default_path()
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.unlink(missing_ok=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Random temp name avoids concurrent-save collisions and prevents another
+    # local user from pre-opening a predictable filename on Windows before the
+    # ACL is narrowed.
+    temporary = path.with_name(f"{path.name}.{os.getpid()}.{secrets.token_hex(6)}.tmp")
     # Created owner-only, and on Windows narrowed before anything is written, so
     # the secrets are never in a file someone else can open.
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -92,10 +134,10 @@ def save(values, path=None) -> Path:
         if os.name == "nt":
             _owner_only(temporary)
         known = [name for name, _, _ in FIELDS]
-        order = [k for k in known if k in values] + sorted(set(values) - set(known))
+        order = [k for k in known if k in validated] + sorted(set(validated) - set(known))
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
             fd = None
-            fh.write(HEADER + "".join(f"{key}={values[key]}\n" for key in order))
+            fh.write(HEADER + "".join(f"{key}={validated[key]}\n" for key in order))
         os.replace(temporary, path)
     except BaseException:
         if fd is not None:
@@ -105,13 +147,38 @@ def save(values, path=None) -> Path:
     return path
 
 
-def _owner_only(path):
-    """Drop the ACL entries a new file inherits on Windows, keeping only its owner."""
+def _windows_system_exe(name: str) -> str:
+    """Resolve a Windows system utility under System32 so CWD cannot shadow it."""
+    system_root = os.environ.get("SystemRoot") or r"C:\Windows"
+    return str(Path(system_root) / "System32" / name)
+
+
+def _windows_owner_principal() -> str:
+    """Current user's SID (*S-1-...) when available, else DOMAIN\\USER."""
+    try:
+        res = subprocess.run(
+            [_windows_system_exe("whoami.exe"), "/user", "/fo", "csv", "/nh"],
+            capture_output=True, text=True, timeout=10,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            # Output is `"DOMAIN\user","S-1-5-21-..."`
+            parts = [p.strip().strip('"') for p in res.stdout.strip().split(",")]
+            if len(parts) >= 2 and parts[-1].startswith("S-1-"):
+                return f"*{parts[-1]}"
+    except (OSError, subprocess.SubprocessError):
+        pass
     user = os.environ.get("USERNAME") or getpass.getuser()
     domain = os.environ.get("USERDOMAIN")
-    who = f"{domain}\\{user}" if domain else user
-    result = subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r", f"{who}:F"],
-                            capture_output=True, text=True)
+    return f"{domain}\\{user}" if domain else user
+
+
+def _owner_only(path):
+    """Drop the ACL entries a new file inherits on Windows, keeping only its owner."""
+    who = _windows_owner_principal()
+    result = subprocess.run(
+        [_windows_system_exe("icacls.exe"), str(path), "/inheritance:r", "/grant:r", f"{who}:F"],
+        capture_output=True, text=True,
+    )
     if result.returncode != 0:
         raise OSError(f"Could not make {path} readable by {who} only: "
                       f"{(result.stdout or result.stderr).strip()}")
@@ -148,7 +215,11 @@ def ask_values(current, ask=input, ask_hidden=getpass.getpass) -> dict:
         prompt = f"{label}\n  {key}{f' [{shown}]' if shown else ''}: "
         while True:
             answer = (ask_hidden if hidden else ask)(prompt)
-            answer = (_without_key_codes(answer) if hidden else answer).strip()
+            answer = (_without_key_codes(answer) if hidden else _unquote(answer.strip())).strip()
+            if answer and any(ch in answer for ch in ("\n", "\r", "\x00")):
+                print("  A setting cannot span multiple lines. Paste a single line "
+                      "(or a file path for GOOGLE_SERVICE_ACCOUNT_JSON).")
+                continue
             if answer and key == "GMAIL_APP_PASSWORD":
                 if app_password(answer) is None:
                     print("  That is not an App Password, which is 16 letters. Paste it "

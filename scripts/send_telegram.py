@@ -54,6 +54,7 @@ import sqlite3
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 DEFAULT_CSV = "new_jobs_48h.csv"
 DEFAULT_DB = "sponsorscan.db"
@@ -61,6 +62,10 @@ API = "https://api.telegram.org/bot{token}/{method}"
 MAX_MESSAGE = 4096       # Telegram's limit, in characters, after formatting
 MAX_JOBS_LISTED = 15     # more than this is a digest nobody reads on a phone
 MAX_BUTTONS = 10
+MAX_URL_LENGTH = 2048    # Telegram rejects overly long button URLs
+MAX_TITLE_CHARS = 200
+MAX_COMPANY_CHARS = 100
+MAX_LOCATION_CHARS = 200
 
 
 class TelegramError(Exception):
@@ -92,15 +97,35 @@ def explain(method: str, status: int, description: str) -> str:
     return f"Telegram returned an error for {method}: {description or status}"
 
 
+def _validate_token(token: str) -> None:
+    if not token or any(ch.isspace() or ord(ch) < 32 or ch in "/?#" for ch in token):
+        raise TelegramError(
+            "TELEGRAM_BOT_TOKEN contains unexpected characters. Copy the token "
+            "again from @BotFather without spaces or URL fragments."
+        )
+
+
+def _retry_after_seconds(value) -> int | None:
+    try:
+        seconds = int(float(value))
+    except (TypeError, ValueError):
+        return None
+    return min(max(seconds, 1), 30)
+
+
 def call(token: str, method: str, payload: dict | None = None, attempts: int = 3) -> dict:
     """Call one Bot API method and return its result. Waits out rate limits."""
     import requests
 
+    _validate_token(token)
     url = API.format(token=token, method=method)
     for attempt in range(attempts):
         try:
             response = requests.post(url, json=payload or {}, timeout=30)
         except requests.RequestException as exc:
+            if attempt + 1 < attempts:
+                time.sleep(1.5 * (attempt + 1))
+                continue
             # The exception text can contain the URL, and so the token.
             raise TelegramError(f"Could not reach Telegram ({type(exc).__name__}). "
                                 "Check your internet connection.") from None
@@ -108,11 +133,16 @@ def call(token: str, method: str, payload: dict | None = None, attempts: int = 3
             body = response.json()
         except ValueError:
             body = {}
+        if not isinstance(body, dict):
+            body = {}
         if body.get("ok"):
             return body.get("result")
-        retry = (body.get("parameters") or {}).get("retry_after")
-        if response.status_code == 429 and retry and attempt + 1 < attempts:
-            time.sleep(min(int(retry), 30))
+        retry = _retry_after_seconds((body.get("parameters") or {}).get("retry_after"))
+        if response.status_code == 429 and retry is not None and attempt + 1 < attempts:
+            time.sleep(retry)
+            continue
+        if response.status_code >= 500 and attempt + 1 < attempts:
+            time.sleep(1.5 * (attempt + 1))
             continue
         raise TelegramError(explain(method, response.status_code, body.get("description", "")))
     raise TelegramError(f"Telegram kept asking to slow down on {method}. Try again later.")
@@ -133,38 +163,64 @@ def load_failures(db_path: Path) -> list[str]:
     """Boards the last fetch-jobs run could not read."""
     if not db_path.exists():
         return []
-    con = sqlite3.connect(db_path)
+    try:
+        con = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
+    except sqlite3.Error:
+        return []
     try:
         return [row[0] for row in con.execute("SELECT board FROM fetch_failures ORDER BY board")]
-    except sqlite3.OperationalError:
-        return []  # a database from before failures were recorded
+    except sqlite3.Error:
+        return []  # a database from before failures were recorded, or unreadable
     finally:
         con.close()
 
 
+def _truncate(text: str, limit: int) -> str:
+    text = (text or "").strip()
+    if len(text) <= limit:
+        return text
+    return text[:max(limit - 3, 1)].rstrip() + "..."
+
+
 def safe_link(url: str) -> str:
-    return url if url.startswith(("https://", "http://")) else ""
+    url = (url or "").strip()
+    if not url or len(url) > MAX_URL_LENGTH or any(ch.isspace() or ord(ch) < 32 for ch in url):
+        return ""
+    parsed = urlsplit(url)
+    return url if parsed.scheme in ("http", "https") and parsed.hostname else ""
 
 
 def job_block(row: dict[str, str], index: int) -> str:
     """One job, in Telegram's HTML subset. Every value is escaped."""
     esc = html.escape
-    title = row.get("title") or "Untitled role"
+    title = _truncate(row.get("title") or "Untitled role", MAX_TITLE_CHARS)
     url = safe_link(row.get("url", ""))
     heading = f'<a href="{esc(url, quote=True)}">{esc(title)}</a>' if url else f"<b>{esc(title)}</b>"
-    place = ", ".join(part for part in (row.get("company", ""), row.get("location", "")) if part)
+    company = _truncate(row.get("company", ""), MAX_COMPANY_CHARS)
+    location = _truncate(row.get("location", ""), MAX_LOCATION_CHARS)
+    place = ", ".join(part for part in (company, location) if part)
     facts = []
     if row.get("resume_fit_score"):
-        facts.append(f"Profile fit {esc(row['resume_fit_score'])}/100.")
+        facts.append(f"Profile fit {esc(_truncate(row['resume_fit_score'], 20))}/100.")
     certified = row.get("lca_certified", "")
     if certified and certified != "0":
-        facts.append(f"{esc(certified)} certified H-1B filings.")
+        facts.append(f"{esc(_truncate(certified, 20))} certified H-1B filings.")
     lines = [f"{index}. {heading}"]
     if place:
         lines.append(esc(place))
     if facts:
         lines.append(" ".join(facts))
-    return "\n".join(lines)
+    block = "\n".join(lines)
+    if len(block) > MAX_MESSAGE:
+        # Extreme HTML escaping + a 2048-char URL can still push one block over
+        # Telegram's limit; drop the inline link and keep plain escaped text.
+        fallback = "\n".join(
+            [f"{index}. <b>{esc(title)}</b>"]
+            + ([esc(place)] if place else [])
+            + ([" ".join(facts)] if facts else [])
+        )
+        block = fallback[:MAX_MESSAGE]
+    return block
 
 
 def build_messages(rows: list[dict[str, str]], name: str, hours: str,
@@ -172,14 +228,15 @@ def build_messages(rows: list[dict[str, str]], name: str, hours: str,
     """The digest, split into messages under Telegram's length limit."""
     count = len(rows)
     header = (f"<b>sponsorscan: {count} new job match{'es' if count != 1 else ''}</b>\n"
-              f"For {html.escape(name)}, posted in the last {html.escape(hours)} hours.")
+              f"For {html.escape(_truncate(name, 120))}, posted in the last "
+              f"{html.escape(_truncate(hours, 20))} hours.")
     blocks = [job_block(row, index) for index, row in enumerate(rows[:MAX_JOBS_LISTED], 1)]
     if count > MAX_JOBS_LISTED:
-        blocks.append(f"And {count - MAX_JOBS_LISTED} more in your dashboard and the attached report.")
+        blocks.append(f"And {count - MAX_JOBS_LISTED} more in your dashboard and report CSV.")
     if failures:
         names = sorted({(board.split("/") + [board])[1] for board in failures})
         blocks.append(f"<i>{len(failures)} job board{'s' if len(failures) != 1 else ''} did not respond "
-                      f"({html.escape(', '.join(names[:8]))}), so some jobs may be missing.</i>")
+                      f"({html.escape(_truncate(', '.join(names[:8]), 300))}), so some jobs may be missing.</i>")
     messages, current = [], header
     for block in blocks:
         if len(current) + 2 + len(block) > MAX_MESSAGE:
@@ -280,7 +337,7 @@ def main(argv=None) -> int:
                 time.sleep(1.1)  # Telegram asks for about one message per second per chat
         print(f"Sent {len(rows)} new job match{'es' if len(rows) != 1 else ''} to Telegram.")
         return 0
-    except (TelegramError, FileNotFoundError, OSError) as exc:
+    except (TelegramError, FileNotFoundError, OSError, csv.Error, sqlite3.Error) as exc:
         print(f"Telegram alert failed: {exc}", file=sys.stderr)
         return 1
 

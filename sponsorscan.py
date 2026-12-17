@@ -1791,12 +1791,16 @@ def match_employer(company_norm, index, keys, cutoff):
 # opened in Excel, Numbers or Google Sheets, which can send other cells to
 # whoever wrote the posting. A leading apostrophe keeps it text (OWASP's advice
 # on CSV injection). Numbers are not strings, so scores stay numbers.
-_FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+_FORMULA_START = ("=", "+", "-", "@", "\t", "\r", "\n")
+_FORMULA_CHARS = ("=", "+", "-", "@")
 
 
 def spreadsheet_cell(value):
     """`value` as a CSV cell that a spreadsheet shows as text, never runs."""
-    if isinstance(value, str) and value.startswith(_FORMULA_START):
+    if isinstance(value, str) and (
+        value.startswith(_FORMULA_START)
+        or value.lstrip(" \t\r\n").startswith(_FORMULA_CHARS)
+    ):
         return "'" + value
     return value
 
