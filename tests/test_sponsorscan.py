@@ -282,7 +282,7 @@ def test_workday_fetches_details_only_for_recent_jobs(monkeypatch):
     assert job["posted"] == "2026-09-27"
     assert job["description"].startswith("Build things")
     assert job["url"].endswith("/Engineer_R0")
-    assert job["location"] == "San Jose; Austin, United States of America"
+    assert job["location"] == "San Jose, United States of America; Austin"
 
 
 def test_workday_skips_a_job_whose_detail_fails(monkeypatch):
@@ -941,7 +941,7 @@ def test_an_older_file_keeps_the_newer_quarters(monkeypatch, tmp_path):
 def test_reloading_the_same_file_changes_nothing(monkeypatch, tmp_path):
     monkeypatch.setattr(ss, "DB_PATH", str(tmp_path / "t.db"))
     path = _lca_file(tmp_path / "q3.csv", [(ACME, Q1), (ACME, Q3)])
-    _load(path, replace=True)
+    _load(str(path), replace=True)
     _load(path)
     assert _employer(tmp_path) == (2, 2026, 2026)
 
@@ -1417,3 +1417,193 @@ def test_every_shipped_board_names_its_slug_and_employer_as_text():
     not_text = [(provider, entry) for provider, entries in companies.items() for entry in entries
                 if not all(isinstance(entry.get(key, ""), str) for key in ("slug", "name", "lca_name", "domain"))]
     assert not_text == []
+
+
+def test_straggler_quarter_rows_do_not_wipe_existing_full_quarter(monkeypatch, tmp_path):
+    monkeypatch.setattr(ss, "DB_PATH", str(tmp_path / "t.db"))
+    # Load 15 distinct employers in Q1.
+    q1_rows = [(f"Employer {i} Inc", Q1) for i in range(15)]
+    _load(_lca_file(tmp_path / "q1.csv", q1_rows), replace=True)
+    # Q2 file has 20 employers in Q2 plus 1 delayed straggler from Q1.
+    q2_rows = [(f"Employer {i} Inc", Q2) for i in range(20)] + [("Late Filer Inc", Q1)]
+    _load(_lca_file(tmp_path / "q2.csv", q2_rows))
+    con = ss.connect()
+    q1_count = con.execute(
+        "SELECT COUNT(*) FROM lca_quarter_employers WHERE fiscal_year = 2026 AND quarter = 1"
+    ).fetchone()[0]
+    con.close()
+    assert q1_count == 16  # original 15 kept + 1 straggler merged
+
+
+def test_fiscal_quarter_parses_single_digit_excel_timestamps():
+    assert ss._fiscal_quarter("6/30/2026 12:00:00 AM") == (2026, 3)
+    assert ss._fiscal_quarter("1/5/2026 0:00:00") == (2026, 2)
+    assert ss._fiscal_quarter("2026-10-15T09:30:00Z") == (2027, 1)
+
+
+def test_utf8_bom_lca_csv_and_full_state_names_load_cleanly(monkeypatch, tmp_path):
+    monkeypatch.setattr(ss, "DB_PATH", str(tmp_path / "t.db"))
+    path = tmp_path / "bom.csv"
+    path.write_text(
+        "\ufeffEMPLOYER_NAME,CASE_STATUS,JOB_TITLE,WORKSITE_STATE,DECISION_DATE\n"
+        "Acme L.L.C.,Certified,Software Engineer,NEW YORK,2026-06-30\n"
+        "Acme LLC,Certified,Software Engineer,TEXAS,2026-06-30\n",
+        encoding="utf-8",
+    )
+    _load(str(path), replace=True)
+    con = ss.connect()
+    row = con.execute(
+        "SELECT employer_norm, certified, states FROM employers WHERE employer_norm = 'acme'"
+    ).fetchone()
+    con.close()
+    assert row is not None
+    assert row[1] == 2
+    assert set(ss.json.loads(row[2])) == {"NY", "TX"}
+
+
+def test_html_to_text_preserves_prose_after_angle_brackets():
+    raw = "<p>Requires &lt;2 years or 5+ years experience. Must be a US citizen.</p><p>Apply today.</p>"
+    text = ss.html_to_text(raw)
+    assert "<2 years" in text
+    assert "Must be a US citizen" in text
+    assert "Apply today" in text
+
+    plain = "We build systems with latency <50ms.\n- Must be a US citizen\nWe serve >10M users."
+    assert "Must be a US citizen" in ss.html_to_text(plain)
+
+
+def test_match_employer_avoids_subset_and_permutation_collisions():
+    index = _index(
+        block=250, h_r_block=800,
+        university_washington=500,
+        ai=50,
+        hp=500, hp_enterprise=1000,
+        cohere=50,
+    )
+    keys = list(index)
+    assert ss.match_employer("block", index, keys, 90)[0] == "block"
+    assert ss.match_employer("block", {"h r block": index["h r block"]}, ["h r block"], 90) == (None, 0)
+    assert ss.match_employer("washington university", index, keys, 90) == (None, 0)
+    assert ss.match_employer("scale ai", index, keys, 90) == (None, 0)
+    assert ss.match_employer("hp", index, keys, 90)[0] == "hp"
+    assert ss.match_employer("cohere health", index, keys, 90) == (None, 0)
+
+
+def test_match_employer_fallback_works_without_rapidfuzz(monkeypatch):
+    monkeypatch.setattr(ss, "HAVE_RAPIDFUZZ", False)
+    index = _index(amazon=2, amazon_com_services=92132, openai_opco=308)
+    keys = list(index)
+    assert ss.match_employer("amazon", index, keys, 90)[0] == "amazon com services"
+    assert ss.match_employer("openai", index, keys, 90)[0] == "openai opco"
+
+
+def test_fetch_jobs_replace_preserves_other_providers_and_failed_boards(monkeypatch, tmp_path):
+    import argparse
+
+    monkeypatch.setattr(ss, "DB_PATH", str(tmp_path / "t.db"))
+    companies = tmp_path / "companies.yaml"
+    companies.write_text(
+        "companies:\n"
+        "  greenhouse:\n    - {slug: acme, name: Acme}\n"
+        "  lever:\n    - {slug: beta, name: Beta}\n",
+        encoding="utf-8",
+    )
+    gh_jobs = [{"job_key": "greenhouse:acme:1", "source": "greenhouse", "title": "SWE",
+                "location": "Austin, TX", "url": "https://example.com/1", "posted": "2026-11-30",
+                "description": "Python"}]
+    lv_jobs = [{"job_key": "lever:beta:1", "source": "lever", "title": "SWE",
+                "location": "Austin, TX", "url": "https://example.com/2", "posted": "2026-11-30",
+                "description": "Python"}]
+    monkeypatch.setitem(ss.FETCHERS, "greenhouse", lambda slug: gh_jobs)
+    monkeypatch.setitem(ss.FETCHERS, "lever", lambda slug: lv_jobs)
+    assert ss.cmd_fetch_jobs(argparse.Namespace(
+        companies=str(companies), replace=True, delay=0, workday_days=2)) == 0
+
+    # Fetching only lever with --replace must keep greenhouse jobs intact.
+    assert ss.cmd_fetch_jobs(argparse.Namespace(
+        companies=str(companies), replace=True, delay=0, workday_days=2, providers="lever")) == 0
+    con = ss.connect()
+    keys = {r[0] for r in con.execute("SELECT job_key FROM jobs")}
+    con.close()
+    assert keys == {"greenhouse:acme:1", "lever:beta:1"}
+
+    # Total fetch failure preserves previously stored jobs and returns 1.
+    def boom(_slug):
+        raise RuntimeError("network down")
+
+    monkeypatch.setitem(ss.FETCHERS, "greenhouse", boom)
+    monkeypatch.setitem(ss.FETCHERS, "lever", boom)
+    assert ss.cmd_fetch_jobs(argparse.Namespace(
+        companies=str(companies), replace=True, delay=0, workday_days=2)) == 1
+    con = ss.connect()
+    keys = {r[0] for r in con.execute("SELECT job_key FROM jobs")}
+    con.close()
+    assert keys == {"greenhouse:acme:1", "lever:beta:1"}
+
+
+def test_eightfold_keeps_technical_numbers_while_skipping_level_ii(monkeypatch, no_sleep):
+    api = _EightfoldAPI([
+        _position(1, "Hyper-V Kernel Engineer"),
+        _position(2, "Layer 2/3 Networking Engineer"),
+        _position(3, "2-Year New Grad Software Engineer"),
+        _position(4, "Software Engineer II"),
+    ])
+    monkeypatch.setattr(requests, "get", api)
+    jobs = ss.fetch_eightfold("careers.example.com/careers?domain=example.com")
+    assert {j["title"] for j in jobs} == {
+        "Hyper-V Kernel Engineer",
+        "Layer 2/3 Networking Engineer",
+        "2-Year New Grad Software Engineer",
+    }
+
+
+def test_workday_aborts_detail_429_storm_quickly(monkeypatch, no_sleep):
+    calls = {"detail": 0}
+
+    def fake_post(url, **_kw):
+        r = requests.Response()
+        r.status_code = 200
+        postings = [{"title": f"Role {i}", "postedOn": "Posted Today", "externalPath": f"/job/{i}"}
+                    for i in range(10)]
+        r._content = ss.json.dumps({"total": 10, "jobPostings": postings}).encode()
+        return r
+
+    def fake_get(url, **_kw):
+        calls["detail"] += 1
+        r = requests.Response()
+        r.status_code = 429
+        r._content = b""
+        return r
+
+    monkeypatch.setattr(requests, "post", fake_post)
+    monkeypatch.setattr(requests, "get", fake_get)
+    with pytest.raises(requests.HTTPError):
+        ss.fetch_workday("acme/wd5/Ext", max_age_days=2)
+    # 3 refused postings * 4 tries each (plus at most 1 in-flight worker) << 10 * 4 = 40.
+    assert calls["detail"] <= 20
+
+
+def test_unnegated_catches_without_clearance_and_non_us_itar():
+    assert any(p.search("Candidates without an active security clearance will not be considered.")
+               for p in ss.CLEARANCE_RES)
+    assert any(p.search("Applicants who do not possess a security clearance are ineligible.")
+               for p in ss.CLEARANCE_RES)
+    assert any(p.search("Non-US persons cannot access ITAR controlled data.")
+               for p in ss.CLEARANCE_RES)
+    assert any(p.search("Active Top Secret/SCI clearance required.")
+               for p in ss.CLEARANCE_RES)
+    assert not any(p.search("This position does not require a security clearance.")
+                   for p in ss.CLEARANCE_RES)
+    assert not any(p.search("You do not need prior industry experience and we offer visa sponsorship.")
+                   for p in ss.DISQ_RE)
+
+
+def test_norm_employer_handles_dotted_abbreviations_and_pbc():
+    assert ss.norm_employer("ACME L.L.C.") == "acme"
+    assert ss.norm_employer("Anthropic, PBC") == "anthropic"
+    assert ss.norm_employer("Bank of America, N.A.") == "bank"
+
+
+def test_amazon_date_accepts_abbreviated_months():
+    assert ss._amazon_date("Nov 6, 2026") == "2026-11-06"
+    assert ss._amazon_date("November  6, 2026") == "2026-11-06"

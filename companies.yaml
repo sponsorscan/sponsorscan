@@ -65,7 +65,7 @@ companies:
     - {slug: alixpartners, name: AlixPartners, domain: alixpartners.com}
     - {slug: scaleai, name: Scale AI, domain: scale.com}
     - {slug: riotgames, name: Riot Games, domain: riotgames.com}
-    - {slug: purestorage, name: Everpure}
+    - {slug: purestorage, name: Everpure, lca_name: "Pure Storage, Inc.", domain: purestorage.com}
     - {slug: asteralabs, name: Astera Labs, domain: asteralabs.com}
     - {slug: figma, name: Figma, domain: figma.com}
     - {slug: affirm, name: Affirm, domain: affirm.com}

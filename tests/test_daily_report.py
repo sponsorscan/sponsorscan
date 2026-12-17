@@ -800,3 +800,97 @@ def test_report_csv_writes_formula_cells_as_text(tmp_path):
         (row,) = list(csv.DictReader(fh))
     assert row == {"title": '\'=HYPERLINK("https://x.example/?"&A2,"Apply")',
                    "company": "'@Acme", "location": "'-Remote", "score": "97"}
+
+
+def test_cpp_and_skill_patterns_match_accurately():
+    compiled = sdr.build_resume_skills({"skills": {
+        "C++": 5, ".NET": 4, "Go": 4, "Excel": 3,
+        "Research/Publications": 3, "APIs/Cloud": 3, "Machine Learning": 5,
+    }})
+    matched, _ = sdr.score_skills(
+        "Systems Engineer",
+        "Build services in C++, Python, and Go. Strong REST APIs and publications.",
+        compiled,
+    )
+    assert set(matched) == {"C++", "Go", "Research/Publications", "APIs/Cloud"}
+
+    false_pos, _ = sdr.score_skills(
+        "Lab Technician",
+        "Email jobs@example.net. Mix 10 ml buffer. Succeed in go-to-market and excel under pressure.",
+        compiled,
+    )
+    assert false_pos == []
+
+
+def test_decimal_yoe_or_more_and_degree_alternatives():
+    assert list(sdr.iter_experience_requirements("0.5 years of experience in Python")) == [(0, None)]
+    assert list(sdr.iter_experience_requirements("1.5 years of experience building APIs")) == [(1, None)]
+    assert list(sdr.iter_experience_requirements("3 or more years of experience")) == [(3, None)]
+    assert list(sdr.iter_experience_requirements("five or more years of experience")) == [(5, None)]
+    assert list(sdr.iter_experience_requirements(
+        "5+ years of hands-on, production software engineering experience"
+    )) == [(5, None)]
+    assert list(sdr.iter_experience_requirements(
+        "B.S. Computer Science with 5+ years of experience, or M.S. Computer Science with 0 years of experience"
+    )) == [(0, None)]
+
+
+def test_degree_checks_avoid_ms_false_positives_and_respect_oxford_commas():
+    assert sdr.MASTERS_REQUIRED_RE.search("Must achieve sub-10 ms latency") is None
+    assert sdr.MASTERS_REQUIRED_RE.search("Must be located in Jackson, MS") is None
+    assert sdr.PHD_REQUIRED_RE.search("BS, MS, or PhD degree required in Computer Science.") is None
+    assert sdr.MASTERS_REQUIRED_RE.search("BS, MS, or PhD degree required in Computer Science.") is None
+    assert sdr.PHD_REQUIRED_RE.search("Bachelor's, Master's, or PhD required.") is None
+    assert sdr.MASTERS_REQUIRED_RE.search("Requires a Master's in Computer Science.") is not None
+
+    bonus, reason, _, _ = sdr.career_level_score(
+        "Research Scientist",
+        "Master's degree required in Computer Science.",
+        {"include_phd_roles": True, "reject_masters_required": True},
+    )
+    assert reason is None and bonus is not None
+
+
+@pytest.mark.parametrize("location, expected", [
+    ("San Jose, Costa Rica", "non_us"),
+    ("Burlington, Ontario, Canada", "non_us"),
+    ("Hyderabad, Phoenix Aquila", "non_us"),
+    ("Perth, WA, Australia", "non_us"),
+    ("Waterloo, ON, CA", "non_us"),
+    ("India - IN", "non_us"),
+    ("Milan, MI, Italy", "non_us"),
+    ("Ra'anana, IL", "non_us"),
+    ("Tbilisi, Georgia", "non_us"),
+    ("Remote - North America (Canada)", "non_us"),
+    ("Cambridge, U.K.", "non_us"),
+    ("Remote, U.K.", "non_us"),
+    ("San Francisco - London", "us"),
+    ("Washington D.C. Office", "us"),
+])
+def test_location_verdict_edge_cases(location, expected):
+    assert sdr.location_verdict(location) == expected
+
+
+def test_preferred_location_uses_word_boundaries():
+    assert sdr.matches_preferred_location("Chicago, IL", ["CA"]) is False
+    assert sdr.matches_preferred_location("Austin, TX", ["IN"]) is False
+    assert sdr.matches_preferred_location("Sunnyvale, CA", ["NY"]) is False
+    assert sdr.matches_preferred_location("San Francisco, CA", ["CA"]) is True
+
+
+def test_opt_profile_catches_without_sponsorship_phrasings():
+    profile = {"work_authorization": "opt", "reject_no_future_sponsorship": True}
+    assert sdr.authorization_conflict(
+        "Must be authorized to work in the US without current or future sponsorship.", profile
+    ) is not None
+    assert sdr.authorization_conflict(
+        "Must be legally authorized to work in the U.S. without visa sponsorship now or in the future.",
+        profile,
+    ) is not None
+
+
+def test_corrupt_state_file_warns_and_does_not_crash(tmp_path, capsys):
+    bad = tmp_path / "state.json"
+    bad.write_text("[1, 2, 3]", encoding="utf-8")
+    assert sdr.load_previous_state(bad) == ({}, None, False)
+    assert "malformed" in capsys.readouterr().err
