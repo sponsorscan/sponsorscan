@@ -115,3 +115,68 @@ def test_needs_sponsorship_follows_work_authorization(auth, needs):
 
 def test_no_profile_assumes_sponsorship_is_needed():
     assert needs_sponsorship(None) is True
+
+
+def test_bool_and_non_finite_values_are_rejected():
+    for bad in (
+        {"max_required_experience": True},
+        {"minimum_score": False},
+        {"report_hours": True},
+        {"report_hours": float("nan")},
+        {"report_hours": float("inf")},
+        {"skills": {"Python": True}},
+        {"preferred_locations": [123]},
+        {"preferred_companies": [""]},
+        {"company_tiers": {"5": "Stripe"}},
+    ):
+        profile = dict(DEFAULT_PROFILE, **bad)
+        with pytest.raises(ProfileError):
+            validate_profile(profile)
+
+
+def test_output_files_rejects_path_traversal_and_non_strings():
+    for bad_path in ("../escape.csv", "dir/../escape.csv", "", 123, "a\nb.csv"):
+        profile = dict(
+            DEFAULT_PROFILE,
+            output_files={"all_matches": bad_path, "new_matches": "n.csv", "state": "s.json"},
+        )
+        with pytest.raises(ProfileError):
+            validate_profile(profile)
+
+
+def test_load_profile_does_not_mutate_default_profile(tmp_path):
+    p = tmp_path / "p.json"
+    p.write_text('{"profile_id": "t", "name": "Test"}', encoding="utf-8")
+    loaded = load_profile(p)
+    loaded["target_roles"].append("Custom Role")
+    loaded["skills"]["Rust"] = 5
+    loaded["output_files"]["all_matches"] = "changed.csv"
+    assert DEFAULT_PROFILE["target_roles"] == []
+    assert DEFAULT_PROFILE["skills"] == {}
+    assert DEFAULT_PROFILE["output_files"]["all_matches"] == "matches_48h.csv"
+
+
+def test_authorization_warnings_distinguish_permanent_resident_and_catch_opt_contradictions():
+    from profile_loader import authorization_warnings
+
+    pr = dict(
+        DEFAULT_PROFILE,
+        work_authorization="permanent_resident",
+        reject_citizenship_required=True,
+        reject_permanent_authorization_required=False,
+        reject_opt_excluded=False,
+    )
+    assert authorization_warnings(pr) == []
+
+    opt_bad = dict(
+        DEFAULT_PROFILE,
+        work_authorization="opt",
+        reject_citizenship_required=True,
+        reject_permanent_authorization_required=False,
+        reject_opt_excluded=False,
+        reject_no_future_sponsorship=False,
+    )
+    warnings = " ".join(authorization_warnings(opt_bad))
+    assert "reject_permanent_authorization_required" in warnings
+    assert "reject_opt_excluded" in warnings
+    assert "reject_no_future_sponsorship" in warnings

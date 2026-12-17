@@ -591,3 +591,59 @@ def test_startup_lines_stay_plain_when_piped():
     announce("http://127.0.0.1:8765", "/data/ws", stream=out)
     assert out.getvalue() == ("sponsorscan dashboard: http://127.0.0.1:8765\n"
                               "Local data: /data/ws\nPress Ctrl+C to stop.\n")
+
+
+def test_dashboard_sweeps_orphaned_staging_dbs_on_startup(tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    orphan = ws / "update-deadbeef.sqlite3"
+    orphan_wal = ws / "update-deadbeef.sqlite3-wal"
+    orphan.write_bytes(b"stale")
+    orphan_wal.write_bytes(b"stale")
+    app = Dashboard(tmp_path / "jobs.db", ws)
+    try:
+        assert not orphan.exists()
+        assert not orphan_wal.exists()
+    finally:
+        app.close()
+
+
+def test_reverting_application_to_saved_clears_applied_at(tmp_path):
+    store = ApplicationStore(tmp_path / "apps.sqlite3")
+    job = {"job_key": "k1", "title": "SWE", "company": "Acme", "url": "https://example.com/1"}
+    store.save("me", job, "applied", "")
+    assert store.get("me", "k1")["applied_at"] is not None
+    store.save("me", job, "saved", "")
+    assert store.get("me", "k1")["applied_at"] is None
+
+
+def test_fetch_public_blocks_non_standard_ports_and_dns_rebound_peer(monkeypatch):
+    import time
+
+    import requests
+    from local_dashboard import fetch_public
+
+    monkeypatch.setattr("local_dashboard._public_host", lambda host: True)
+    assert fetch_public("http://example.com:8080/icon.png", 1024, time.monotonic() + 5)[0] is None
+
+    class FakeSock:
+        def getpeername(self):
+            return ("127.0.0.1", 80)
+
+    class FakeResp:
+        status_code = 200
+        is_redirect = False
+        headers = {}
+        raw = type("R", (), {"_connection": type("C", (), {"sock": FakeSock()})()})()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def iter_content(self, _n):
+            yield b"secret-localhost-body"
+
+    monkeypatch.setattr(requests, "get", lambda *a, **kw: FakeResp())
+    assert fetch_public("http://rebind.example/icon.png", 1024, time.monotonic() + 5)[0] is None

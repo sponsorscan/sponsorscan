@@ -74,48 +74,75 @@ class ApplicationStore:
                 applied_at TEXT, PRIMARY KEY(owner, job_key))""")
 
     @contextmanager
-    def connect(self):
-        con = sqlite3.connect(self.path, timeout=15)
+    def connect(self, immediate=False):
+        con = sqlite3.connect(
+            self.path, timeout=15, isolation_level=None if immediate else ""
+        )
         con.row_factory = sqlite3.Row
         try:
-            with con:
-                yield con
+            if immediate:
+                con.execute("BEGIN IMMEDIATE")
+                try:
+                    yield con
+                    con.execute("COMMIT")
+                except BaseException:
+                    con.execute("ROLLBACK")
+                    raise
+            else:
+                with con:
+                    yield con
         finally:
             con.close()
+
+    def _row_to_dict(self, row):
+        return dict(json.loads(row["snapshot"]), **{
+            key: row[key] for key in ("status", "notes", "created_at", "updated_at",
+                                      "applied_at")})
+
+    def get(self, owner, job_key):
+        with self.connect() as con:
+            row = con.execute(
+                "SELECT * FROM applications WHERE owner=? AND job_key=?",
+                (owner, job_key),
+            ).fetchone()
+        return self._row_to_dict(row) if row else None
 
     def list(self, owner):
         with self.connect() as con:
             rows = con.execute("SELECT * FROM applications WHERE owner=? "
                                "ORDER BY updated_at DESC", (owner,)).fetchall()
-        return [dict(json.loads(row["snapshot"]), **{
-            key: row[key] for key in ("status", "notes", "created_at", "updated_at",
-                                      "applied_at")}) for row in rows]
+        return [self._row_to_dict(row) for row in rows]
 
     def save(self, owner, job, status, notes):
         if status not in STATUSES:
             raise ValueError("Choose a valid application status.")
         if not isinstance(notes, str) or len(notes) > 10000:
             raise ValueError("Notes must be text with at most 10,000 characters.")
-        job = dict(job, url=safe_url(job.get("url", "")))
+        meta_keys = {"status", "notes", "created_at", "updated_at", "applied_at"}
+        clean_job = {k: v for k, v in job.items() if k not in meta_keys}
+        clean_job["url"] = safe_url(clean_job.get("url", ""))
         stamp = now_iso()
-        with self.connect() as con:
+        with self.connect(immediate=True) as con:
             old = con.execute("SELECT * FROM applications WHERE owner=? AND job_key=?",
-                              (owner, job["job_key"])).fetchone()
+                              (owner, clean_job["job_key"])).fetchone()
             applied = old["applied_at"] if old else None
-            if status in ("applied", "interview", "offer", "rejected") and not applied:
-                applied = stamp
+            if status in ("applied", "interview", "offer", "rejected"):
+                if not applied:
+                    applied = stamp
+            elif status == "saved":
+                applied = None
             # Do not overwrite the original evidence or submission snapshot on refresh.
-            snapshot = old["snapshot"] if old else json.dumps(job)
+            snapshot = old["snapshot"] if old else json.dumps(clean_job)
             created = old["created_at"] if old else stamp
             con.execute("""INSERT INTO applications VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(owner, job_key) DO UPDATE SET
                 status=excluded.status, notes=excluded.notes,
                 updated_at=excluded.updated_at, applied_at=excluded.applied_at""",
-                        (owner, job["job_key"], snapshot, status, notes, created, stamp,
+                        (owner, clean_job["job_key"], snapshot, status, notes, created, stamp,
                          applied))
 
     def delete(self, owner, job_key):
-        with self.connect() as con:
+        with self.connect(immediate=True) as con:
             return con.execute("DELETE FROM applications WHERE owner=? AND job_key=?",
                                (owner, job_key)).rowcount > 0
 
@@ -232,6 +259,20 @@ def _public_host(host):
         return False
 
 
+def _peer_ip_is_public(response) -> bool:
+    """Verify the connected socket's peer IP is public (guards DNS rebinding)."""
+    raw = getattr(response, "raw", None)
+    conn = getattr(raw, "_connection", None)
+    sock = getattr(conn, "sock", None)
+    if sock is None or not hasattr(sock, "getpeername"):
+        return True  # mocked/in-memory response in tests
+    try:
+        peer = sock.getpeername()[0].split("%")[0]
+        return ipaddress.ip_address(peer).is_global
+    except (OSError, ValueError, IndexError, TypeError):
+        return False
+
+
 def fetch_public(url, limit, deadline, truncate=False):
     """GET a public http(s) URL as (bytes, final URL), or (None, url).
 
@@ -244,26 +285,34 @@ def fetch_public(url, limit, deadline, truncate=False):
     for _ in range(5):
         parts = urlsplit(url)
         remaining = deadline - time.monotonic()
+        try:
+            port = parts.port
+        except ValueError:
+            return None, url
         if (remaining <= 0 or parts.scheme not in ("http", "https") or not parts.hostname
-                or not _public_host(parts.hostname)):
+                or port not in (None, 80, 443) or not _public_host(parts.hostname)):
             return None, url
         try:
             with requests.get(url, headers={"User-Agent": LOGO_AGENT}, stream=True,
                               timeout=min(6.0, max(1.0, remaining)),
                               allow_redirects=False) as response:
+                if not _peer_ip_is_public(response):
+                    return None, url
                 if response.is_redirect and response.headers.get("Location"):
                     url = urljoin(url, response.headers["Location"])
                     continue
                 if response.status_code != 200:
                     return None, url
-                data = b""
+                buf = bytearray()
                 for chunk in response.iter_content(16384):
-                    data += chunk
-                    if len(data) > limit:
+                    if time.monotonic() >= deadline:
+                        return None, url
+                    buf.extend(chunk)
+                    if len(buf) > limit:
                         if not truncate:
                             return None, url
-                        return data[:limit], url
-                return data, url
+                        return bytes(buf[:limit]), url
+                return bytes(buf), url
         except requests.RequestException:
             return None, url
     return None, url
@@ -436,14 +485,24 @@ class Dashboard:
         self.cache_signature = None
         self.task = {"running": False, "message": "", "error": False}
         self.process = None
+        self.worker = None
         self.closing = False
         self.fetch_logo = fetch_logo  # replaced in tests, which never touch the network
         self.fetch_logo_url = fetch_logo_url
         self.logo_locks = {}
         self._domains, self._domains_signature = {}, None
         self._logo_sources = {}
+        self._cleanup_staging_files()
         if profile_path:
             load_profile(self.profile_path)
+
+    def _cleanup_staging_files(self):
+        """Remove orphaned staging DB copies left behind by interrupted updates."""
+        for leftover in self.workspace.glob("update-*.sqlite3*"):
+            try:
+                leftover.unlink(missing_ok=True)
+            except OSError:
+                pass
 
     def company_domains(self):
         """Company name (as reports show it) to web domain, from companies.yaml."""
@@ -452,30 +511,31 @@ class Dashboard:
         except OSError:
             return {}
         signature = (stat.st_mtime_ns, stat.st_size)
-        if self._domains_signature != signature:
-            import yaml
+        with self.lock:
+            if self._domains_signature != signature:
+                import yaml
 
-            domains, sources = {}, {}
-            try:
-                config = yaml.safe_load(self.companies.read_text(encoding="utf-8")) or {}
-                for entries in (config.get("companies") or {}).values():
-                    for entry in entries or []:
-                        if not isinstance(entry, dict):
-                            continue
-                        domain = str(entry.get("domain") or "").strip().lower()
-                        name = entry.get("name") or entry.get("slug")
-                        if name and DOMAIN_RE.match(domain):
-                            domains[str(name)] = domain
-                            # `logo:` is for sites that turn away anything but a
-                            # browser; an https image address replaces the lookup.
-                            logo = str(entry.get("logo") or "").strip()
-                            if logo.startswith("https://") and len(logo) <= 2048:
-                                sources[domain] = logo
-            except (OSError, AttributeError, yaml.YAMLError):
-                domains, sources = {}, {}  # a broken file means letter tiles, not a broken dashboard
-            self._domains, self._logo_sources = domains, sources
-            self._domains_signature = signature
-        return self._domains
+                domains, sources = {}, {}
+                try:
+                    config = yaml.safe_load(self.companies.read_text(encoding="utf-8")) or {}
+                    for entries in (config.get("companies") or {}).values():
+                        for entry in entries or []:
+                            if not isinstance(entry, dict):
+                                continue
+                            domain = str(entry.get("domain") or "").strip().lower()
+                            name = entry.get("name") or entry.get("slug")
+                            if name and DOMAIN_RE.match(domain):
+                                domains[str(name)] = domain
+                                # `logo:` is for sites that turn away anything but a
+                                # browser; an https image address replaces the lookup.
+                                logo = str(entry.get("logo") or "").strip()
+                                if logo.startswith("https://") and len(logo) <= 2048:
+                                    sources[domain] = logo
+                except (OSError, AttributeError, yaml.YAMLError):
+                    domains, sources = {}, {}  # a broken file means letter tiles, not a broken dashboard
+                self._domains, self._logo_sources = domains, sources
+                self._domains_signature = signature
+            return dict(self._domains)
 
     def _logo_state(self, domain):
         """(cached file or None, whether a recent miss means do not ask again).
@@ -523,7 +583,14 @@ class Dashboard:
                 marker.write_text(f"{now_iso()}\n{source or 'site'}\n", encoding="utf-8")
                 return None
             kind, data = found
-            (folder / f"{domain}.{kind}").write_bytes(data)
+            target = folder / f"{domain}.{kind}"
+            tmp_logo = folder / f"{domain}.{kind}.{uuid.uuid4().hex}.tmp"
+            try:
+                tmp_logo.write_bytes(data)
+                os.replace(tmp_logo, target)
+            except BaseException:
+                tmp_logo.unlink(missing_ok=True)
+                raise
             marker.unlink(missing_ok=True)
             return LOGO_TYPES[kind], data
 
@@ -600,7 +667,8 @@ class Dashboard:
             temporary = self.profile_path.with_suffix(".json.tmp")
             temporary.write_text(json.dumps(updated, indent=2) + "\n", encoding="utf-8")
             temporary.replace(self.profile_path)
-            self.cache_signature = None
+            with self.report_lock:
+                self.cache_signature = None
         return updated
 
     def setup_instructions(self):
@@ -624,7 +692,7 @@ class Dashboard:
         if not self.db_path.exists():
             return result
         try:
-            with closing(sqlite3.connect(self.db_path.as_uri() + "?mode=ro", uri=True)) as con:
+            with closing(sqlite3.connect(self.db_path.as_uri() + "?mode=ro", uri=True, timeout=30)) as con:
                 for table, name in (("jobs", "jobs"), ("employers", "employers"),
                                     ("fetch_failures", "failed_boards")):
                     try:
@@ -682,25 +750,29 @@ class Dashboard:
     def report(self):
         from sponsor_daily_report import generate_report
 
-        profile = self.profile()
-        if profile is None:
-            return {"matches": [], "dropped": [], "counts": {}, "metadata": {},
-                    "message": "Create your profile to see matching jobs."}
-        if not self.db_path.exists() or not self.data_status()["jobs"]:
-            return {"matches": [], "dropped": [], "counts": {}, "metadata": {},
-                    "message": "Fetch jobs to build your first shortlist."}
         with self.report_lock:
+            profile = self.profile()
+            if profile is None:
+                return {"matches": [], "dropped": [], "counts": {}, "metadata": {},
+                        "message": "Create your profile to see matching jobs."}
+            if not self.db_path.exists():
+                return {"matches": [], "dropped": [], "counts": {}, "metadata": {},
+                        "message": "Fetch jobs to build your first shortlist."}
             # A new fetch or profile edit rebuilds at once. Otherwise the posting
             # window (days long) moves slowly, so a report is reused for 15
             # minutes; building one over thousands of jobs takes seconds.
             signature = (self.db_path.stat().st_mtime_ns, self.db_path.stat().st_size,
                          self.profile_path.stat().st_mtime_ns, int(time.time() // 900))
-            if self.cache_signature != signature:
-                report = generate_report(profile=profile, db_path=self.db_path)
-                add_filing_history(report, self.db_path)
-                add_fit_breakdown(report, self.db_path, profile)
-                self.cache = report
-                self.cache_signature = signature
+            if self.cache_signature == signature and self.cache is not None:
+                return self.cache
+            if not self.data_status()["jobs"]:
+                return {"matches": [], "dropped": [], "counts": {}, "metadata": {},
+                        "message": "Fetch jobs to build your first shortlist."}
+            report = generate_report(profile=profile, db_path=self.db_path)
+            add_filing_history(report, self.db_path)
+            add_fit_breakdown(report, self.db_path, profile)
+            self.cache = report
+            self.cache_signature = signature
             return self.cache
 
     def save_application(self, data):
@@ -712,8 +784,7 @@ class Dashboard:
             if not isinstance(key, str) or not self.store.delete(self.owner, key):
                 raise ValueError("This application was already removed.")
             return {"ok": True}
-        old = next((row for row in self.store.list(self.owner)
-                    if row["job_key"] == key), None)
+        old = self.store.get(self.owner, key) if isinstance(key, str) else None
         if old:
             job = old
         elif data.get("manual") is True:
@@ -748,7 +819,8 @@ class Dashboard:
             self.task = {"running": True, "error": False, "action": action,
                          "message": "Fetching job boards..." if action == "fetch"
                          else "Loading the prebuilt employer history..."}
-        worker = threading.Thread(target=self._run_task, args=(action, commands[action]), daemon=True)
+            worker = threading.Thread(target=self._run_task, args=(action, commands[action]), daemon=True)
+            self.worker = worker
         worker.start()
         return dict(self.task)
 
@@ -760,7 +832,7 @@ class Dashboard:
 
     def publish_update(self, staging, action, original_signature):
         """Only replace the usable feed after a successful staged collection."""
-        with closing(sqlite3.connect(staging)) as source:
+        with closing(sqlite3.connect(staging, timeout=30)) as source:
             if action == "fetch":
                 completed = source.execute("SELECT COUNT(*) FROM fetched_companies").fetchone()[0]
                 failed = source.execute("SELECT COUNT(*) FROM fetch_failures").fetchone()[0]
@@ -774,8 +846,8 @@ class Dashboard:
                 if self.database_signature() != original_signature:
                     raise RuntimeError("The job database changed during this update. Your data was kept; retry after the other update finishes.")
                 self.db_path.parent.mkdir(parents=True, exist_ok=True)
-                with closing(sqlite3.connect(self.db_path)) as destination:
-                    source.backup(destination)
+                with closing(sqlite3.connect(self.db_path, timeout=30)) as destination:
+                    source.backup(destination, pages=100, sleep=0.05)
                 self.cache_signature = None
         if not failed:
             return "Update complete. Your matches are ready to refresh."
@@ -790,9 +862,9 @@ class Dashboard:
         try:
             signature = self.database_signature()
             if signature is not None:
-                with closing(sqlite3.connect(self.db_path.as_uri() + "?mode=ro", uri=True)) as source:
-                    with closing(sqlite3.connect(staging)) as destination:
-                        source.backup(destination)
+                with closing(sqlite3.connect(self.db_path.as_uri() + "?mode=ro", uri=True, timeout=30)) as source:
+                    with closing(sqlite3.connect(staging, timeout=30)) as destination:
+                        source.backup(destination, pages=100, sleep=0.05)
             env = dict(os.environ, SPONSORSCAN_DB=str(staging), PYTHONUTF8="1")
             with log.open("w", encoding="utf-8") as output:
                 with self.lock:
@@ -813,19 +885,31 @@ class Dashboard:
                 process.wait()
             result = {"running": False, "error": True, "message": str(exc)}
         finally:
-            try:
-                staging.unlink(missing_ok=True)
-            except OSError:
-                pass  # A cleanup failure must not leave the update marked as running.
+            for suffix in ("", "-wal", "-shm", "-journal"):
+                try:
+                    Path(str(staging) + suffix).unlink(missing_ok=True)
+                except OSError:
+                    pass  # A cleanup failure must not leave the update marked as running.
             with self.lock:
                 self.process = None
+                self.worker = None
                 self.task = result
 
     def close(self):
         with self.lock:
             self.closing = True
-            if self.process and self.process.poll() is None:
-                self.process.terminate()
+            proc = self.process
+            worker = self.worker
+        if proc and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+        if worker and worker.is_alive():
+            worker.join(timeout=5)
+        self._cleanup_staging_files()
 
 
 class DashboardServer(ThreadingHTTPServer):
@@ -844,6 +928,8 @@ class DashboardServer(ThreadingHTTPServer):
 
 
 class DashboardHandler(BaseHTTPRequestHandler):
+    timeout = 30
+
     def log_message(self, format, *args):
         # Request logs can include private job titles or notes. Keep the terminal quiet.
         pass
@@ -856,9 +942,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         if origin is not None and origin not in {f"http://{host}" for host in allowed}:
             return False
-        # Another site must not be able to call the API or start logo fetches.
+        # Another site (including another localhost port) must not call the API or start logo fetches.
+        fetch_site = self.headers.get("Sec-Fetch-Site")
         if (self.path.startswith(("/api/", "/logo/"))
-                and self.headers.get("Sec-Fetch-Site") == "cross-site"):
+                and fetch_site not in (None, "same-origin", "none")):
             return False
         return True
 

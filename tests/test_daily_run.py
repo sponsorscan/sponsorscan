@@ -231,3 +231,29 @@ def test_a_failed_data_step_sends_no_alerts(monkeypatch, tmp_path, broken):
     results = _run(_profile(tmp_path), db, steps, env=dict(TELEGRAM))
     assert steps.ran("send_telegram.py") == []
     assert daily_run.failed(results)
+
+
+def test_failed_lca_load_on_empty_db_stops_before_jobs_and_alerts(monkeypatch, tmp_path):
+    db = tmp_path / "empty.db"
+    steps = Steps(fail=("load-lca",))
+    results = _run(_profile(tmp_path), db, steps, env=dict(TELEGRAM))
+    status = _status(results)
+    assert status["employer data"] == "failed"
+    assert status["alerts"] == "skipped"
+    assert steps.ran("fetch-jobs") == []
+    assert steps.ran("send_telegram.py") == []
+
+
+def test_daily_run_scopes_alert_secrets_to_each_alert_script(monkeypatch, tmp_path):
+    db = _db(monkeypatch, tmp_path, "LCA_Disclosure_Data_FY2026_Q4.xlsx")
+    steps = Steps()
+    _run(_profile(tmp_path), db, steps, env={**EMAIL, **TELEGRAM})
+    (_, fetch_env), = steps.ran("fetch-jobs")
+    assert "GMAIL_APP_PASSWORD" not in fetch_env
+    assert "TELEGRAM_BOT_TOKEN" not in fetch_env
+    (_, email_env), = steps.ran("send_job_email.py")
+    assert email_env["GMAIL_APP_PASSWORD"] == "p"
+    assert "TELEGRAM_BOT_TOKEN" not in email_env
+    (_, tg_env), = steps.ran("send_telegram.py")
+    assert tg_env["TELEGRAM_BOT_TOKEN"] == "t"
+    assert "GMAIL_APP_PASSWORD" not in tg_env

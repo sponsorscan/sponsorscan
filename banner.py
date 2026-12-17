@@ -258,10 +258,16 @@ def _enable_color(stream):
 
         handle = msvcrt.get_osfhandle(stream.fileno())
         kernel32 = ctypes.windll.kernel32
+        kernel32.GetConsoleMode.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+        kernel32.GetConsoleMode.restype = ctypes.c_int
+        kernel32.SetConsoleMode.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        kernel32.SetConsoleMode.restype = ctypes.c_int
         mode = ctypes.c_uint32()
-        if not kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+        if not kernel32.GetConsoleMode(ctypes.c_void_p(handle), ctypes.byref(mode)):
             return False
         enable_virtual_terminal_processing = 0x0004
-        return bool(kernel32.SetConsoleMode(handle, mode.value | enable_virtual_terminal_processing))
-    except (AttributeError, ImportError, OSError, ValueError):
+        return bool(kernel32.SetConsoleMode(
+            ctypes.c_void_p(handle), mode.value | enable_virtual_terminal_processing
+        ))
+    except (AttributeError, ImportError, OSError, ValueError, ctypes.ArgumentError):
         return False
