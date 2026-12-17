@@ -22,7 +22,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import yaml
@@ -93,7 +93,7 @@ def _filing_history(con):
     index = ss.load_employer_index(con)
     keys = list(index)
     perm = dict(con.execute("SELECT employer_norm, perm_certified FROM employers"))
-    cutoff = 90 if ss.HAVE_RAPIDFUZZ else 0
+    cutoff = 90
     cache = {}
 
     def lookup(name):
@@ -102,6 +102,17 @@ def _filing_history(con):
             cache[name] = ((index.get(key) or {}).get("certified") or 0, perm.get(key) or 0)
         return cache[name]
     return lookup
+
+
+def _valid_iso_day(text: str) -> str:
+    day = (text or "")[:10]
+    if not _DATE.fullmatch(day):
+        return ""
+    try:
+        date.fromisoformat(day)
+    except ValueError:
+        return ""
+    return day
 
 
 def build(con, today, domains=None, since_days=1, writer="boards") -> dict:
@@ -114,28 +125,29 @@ def build(con, today, domains=None, since_days=1, writer="boards") -> dict:
     rows = con.execute(
         "SELECT job_key, source, company, company_norm, title, location, url, posted, "
         "description, " + ("lca_name" if has_lca_name else "NULL") + " FROM jobs")
+    today_iso = today.isoformat()
     jobs, seen = [], set()
     for key, source, company, company_norm, title, location, url, posted, description, lca_name in rows:
-        day = (posted or "")[:10]
-        dated = bool(_DATE.fullmatch(day))
+        day = _valid_iso_day(posted)
+        dated = bool(day)
         if key in seen or (since is not None and (not dated or day < since)):
             continue
-        if not dated:
-            day = ""
         if sdr.location_verdict(location) == "non_us":
             continue
         seen.add(key)
-        h1b, green_card = history(ss.norm_employer(lca_name) if lca_name else company_norm)
+        match_name = (ss.norm_employer(lca_name) if lca_name else "") or company_norm
+        h1b, green_card = history(match_name)
         jobs.append({
             "title": title or "", "company": company or "", "domain": domains.get(company),
-            "location": location or "", "posted": day, "url": url or "", "source": source,
+            "location": location or "", "posted": day, "url": ss.safe_http_url(url), "source": source,
             "role": role_type(title), "senior": ss.is_senior_title(title),
             "flags": badges(f"{title}\n{description or ''}"),
             "years": years_required(description),
             "h1b": h1b, "green_card": green_card,
         })
-    # Newest first (undated last), then the employers with the most filings.
-    jobs.sort(key=lambda job: (job["posted"], job["h1b"]), reverse=True)
+    # Newest first (future-dated typos capped at today; undated last), then heaviest filers.
+    jobs.sort(key=lambda job: (min(job["posted"], today_iso) if job["posted"] else "", job["h1b"]),
+              reverse=True)
     built = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     return {"version": 1, "built": built, "writer": writer, "since": since, "jobs": jobs}
 

@@ -12,7 +12,7 @@ SKILL_PATTERNS = {
     "Java": [r"\bjava\b"],
     "JavaScript": [r"\bjavascript\b"],
     "TypeScript": [r"\btypescript\b"],
-    "C++": [r"\bc\+\+\b"],
+    "C++": [r"(?<![a-z0-9_])c\+\+(?![a-z_+])"],
     "SQL": [r"\bsql\b", r"\bmysql\b", r"\bpostgres(?:ql)?\b", r"\bsqlite\b"],
     "AWS": [r"\baws\b", r"\bamazon web services\b"],
     "Azure": [r"\bazure\b"],
@@ -21,7 +21,7 @@ SKILL_PATTERNS = {
     "Node.js": [r"\bnode\.?js\b"],
     "Docker": [r"\bdocker\b"],
     "Git": [r"\bgit\b", r"\bgithub\b"],
-    "Machine Learning": [r"\bmachine learning\b", r"\bml\b"],
+    "Machine Learning": [r"\bmachine learning\b", r"(?<!\d\s)(?<!\d)\bml\b"],
     "Deep Learning": [r"\bdeep learning\b", r"\bneural network"],
     "TensorFlow": [r"\btensorflow\b"],
     "Keras": [r"\bkeras\b"],
@@ -39,13 +39,13 @@ SKILL_PATTERNS = {
     "RAG/LangChain": [r"\brag\b", r"\bretrieval.?augmented\b", r"\blangchain\b"],
     "Computer Vision": [r"\bcomputer vision\b", r"\bimage processing\b"],
     "Time Series/Forecasting": [r"\btime.?series\b", r"\bforecast"],
-    "Research/Publications": [r"\bresearch\b", r"\bpublication\b", r"\bieee\b",
+    "Research/Publications": [r"\bresearch\b", r"\bpublications?\b", r"\bieee\b",
                               r"\bscientific\b"],
     "Flask": [r"\bflask\b"],
     "FastAPI": [r"\bfastapi\b"],
     "Streamlit": [r"\bstreamlit\b"],
     "Flask/Streamlit": [r"\bflask\b", r"\bstreamlit\b"],
-    "APIs/Cloud": [r"\bapi\b", r"\baws\b", r"\bazure\b", r"\bgcp\b", r"\bcloud\b"],
+    "APIs/Cloud": [r"\bapis?\b", r"\baws\b", r"\bazure\b", r"\bgcp\b", r"\bcloud\b"],
     "React/Node": [r"\breact\b", r"\bnode\.?js\b"],
 
     # Backend, data and infrastructure names. The original table covered
@@ -63,8 +63,8 @@ SKILL_PATTERNS = {
               r"\bjenkins\b", r"\bgithub actions\b"],
     "Jenkins": [r"\bjenkins\b"],
     "Rust": [r"\brust\b"],
-    "C#": [r"\bc#", r"\bc sharp\b", r"\bcsharp\b"],
-    ".NET": [r"\.net\b", r"\bdotnet\b"],
+    "C#": [r"(?<![a-z0-9_])c#(?![a-z0-9_#])", r"\bc sharp\b", r"\bcsharp\b"],
+    ".NET": [r"(?:^|[\s(/,])\.net\b", r"\basp\.net\b", r"\bdotnet\b"],
     "Ruby": [r"\bruby\b"],
     "Ruby on Rails": [r"\bruby on rails\b", r"\brails\b"],
     "PHP": [r"\bphp\b"],
@@ -85,7 +85,7 @@ SKILL_PATTERNS = {
     "Next.js": [r"\bnext\.?js\b"],
     "Django": [r"\bdjango\b"],
     "GraphQL": [r"\bgraphql\b"],
-    "REST APIs": [r"\brest(?:ful)?\s*api", r"\brest\b(?=\s*api)"],
+    "REST APIs": [r"\brest(?:ful)?\s*apis?\b"],
     "HTML/CSS": [r"\bhtml\b", r"\bcss\b"],
     "MATLAB": [r"\bmatlab\b"],
     "Bash/Shell": [r"\bbash\b", r"\bshell script", r"\bzsh\b"],
@@ -99,12 +99,13 @@ SKILL_PATTERNS = {
 
     # "go fast", "go to market" must not count; a language list or an
     # explicit "with/in/using Go" must.
-    "Go": [r"\bgolang\b", r"\bgo\b(?=\s*[,/])", r"\b(?:with|in|using)\s+go\b"],
+    "Go": [r"\bgolang\b", r"\bgo\b(?=\s*[,/])",
+           r"\b(?:with|in|using)\s+go\b(?!-)", r",\s*(?:and|or)\s+go\b(?!-)"],
 
     # "Spring 2027 internship" must not count.
     "Spring": [r"\bspring boot\b", r"\bspring framework\b", r"\bspring mvc\b"],
 
-    # "candidates who excel at" must not count.
+    # "candidates who excel at/in/on/under/with" must not count.
     "Excel": [r"\bmicrosoft excel\b", r"\bms excel\b",
-              r"\bexcel\b(?!\s+(?:at|in|as))"],
+              r"\bexcel\b(?!\s+(?:at|in|as|on|under|with|to)\b)(?![.,!])"],
 }

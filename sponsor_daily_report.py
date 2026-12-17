@@ -21,8 +21,9 @@ import csv
 import json
 import os
 import re
-import unicodedata
 import sqlite3
+import sys
+import unicodedata
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
@@ -124,6 +125,18 @@ TARGET_ROLES = [(name, [re.compile(p, re.I) for p in pats], score)
 
 _ROLE_BY_NAME = {name: (pats, score)
                  for name, pats, score in ROLE_DEFINITIONS + RESEARCH_ROLE_DEFINITIONS}
+_ROLE_BY_LOWER = {name.lower(): (name, pats, score)
+                  for name, pats, score in ROLE_DEFINITIONS + RESEARCH_ROLE_DEFINITIONS}
+_ROLE_ALIAS_LOWER = {alias.lower(): canonical for alias, canonical in ROLE_NAME_ALIASES.items()}
+_FIELD_OPEN_LOWER = {name.lower() for name in FIELD_OPEN_FAMILIES}
+_SKILL_PATTERNS_LOWER = {name.lower(): patterns for name, patterns in SKILL_PATTERNS.items()}
+
+
+def _literal_skill_pattern(skill):
+    escaped = re.escape(skill)
+    left = r"\b" if skill and (skill[0].isalnum() or skill[0] == "_") else r"(?<![a-z0-9_])"
+    right = r"\b" if skill and (skill[-1].isalnum() or skill[-1] == "_") else r"(?![a-z0-9_])"
+    return f"{left}{escaped}{right}"
 
 
 def build_target_roles(profile):
@@ -134,9 +147,12 @@ def build_target_roles(profile):
 
     compiled = []
     for role in roles:
-        canonical = ROLE_NAME_ALIASES.get(role, role)
-        patterns, score = _ROLE_BY_NAME.get(
-            canonical, ([rf"\b{re.escape(role)}\b"], DEFAULT_ROLE_SCORE))
+        canonical = _ROLE_ALIAS_LOWER.get(role.lower(), role)
+        match = _ROLE_BY_LOWER.get(canonical.lower())
+        if match:
+            _, patterns, score = match
+        else:
+            patterns, score = ([_literal_skill_pattern(role)], DEFAULT_ROLE_SCORE)
         compiled.append(
             (role, [re.compile(p, re.I) for p in patterns], score))
     return compiled
@@ -164,7 +180,7 @@ MAX_SKILL_POINTS = 42
 def _compile_skills(weights):
     compiled = []
     for skill, weight in weights.items():
-        patterns = SKILL_PATTERNS.get(skill, [rf"\b{re.escape(skill)}\b"])
+        patterns = _SKILL_PATTERNS_LOWER.get(skill.lower()) or [_literal_skill_pattern(skill)]
         compiled.append(
             (skill, [re.compile(p, re.I) for p in patterns], int(weight)))
     return compiled
@@ -225,21 +241,29 @@ _DEGREE_REQUIRED_TEMPLATE = (
     r")"
 )
 
-# "MS" followed by a Microsoft product is not a master's degree: "MS Excel",
-# "MS SQL Server", "MS Office".
-_MS_DEGREE = (r"m\.?\s*s\.?(?!\s*-?\s*(?:office|excel|word|sql|teams|azure|dynamics|"
-              r"access|project|windows|outlook|power\s*point|visio|sharepoint|365|"
-              r"exchange|fabric|power\s*bi|paint|dos)\b)")
+# "MS" followed by a Microsoft product or latency unit is not a master's degree:
+# "MS Excel", "MS SQL Server", "sub-10 ms latency", "Jackson, MS".
+_MS_DEGREE = (
+    r"(?<!\d\s)(?<!\d)m\.?\s*s\.?"
+    r"(?!\s*-?\s*(?:office|excel|word|sql|teams|azure|dynamics|"
+    r"access|project|windows|outlook|power\s*point|visio|sharepoint|365|"
+    r"exchange|fabric|power\s*bi|paint|dos|latency|response|delay|ping|timeout|rtt)\b)"
+)
+_MS_NON_DEGREE_CONTEXT = re.compile(
+    r"(?:\b(?:located|based|live|reside|work|office|relocat\w*)\b[^.\n]{0,40},\s*ms\b"
+    r"|\b\d+\s*-?\s*ms\b)",
+    re.I,
+)
 
 # Degrees that, offered as an alternative, make a higher one optional:
-# "Bachelor's or Master's degree", "BS/MS", "Master's or equivalent experience".
+# "Bachelor's or Master's degree", "BS/MS", "BS, MS, or PhD", "Master's or equivalent".
 _BELOW_MASTERS = r"bachelor'?s?|undergraduate|equivalent|b\.?\s?s|b\.?\s?a|b\.?\s?sc"
 _BELOW_PHD = _BELOW_MASTERS + r"|master'?s?|m\.?\s?s|m\.?\s?sc"
 
 
 def _alternative_re(lower):
     return re.compile(
-        rf"\b(?:{lower})\b\.?(?:\s+degree)?\s*(?:/|\bor\b)"
+        rf"\b(?:{lower})\b\.?(?:\s+degree)?\s*(?:/|\bor\b|,\s*[^.;\n]{{0,35}}\bor\b)"
         rf"|(?:/|\bor\b)\s*(?:an?\s+)?\b(?:{lower})\b", re.I)
 
 
@@ -249,9 +273,10 @@ class _StatedDegree:
     Has the `search` of a compiled pattern, so callers treat it as one.
     """
 
-    def __init__(self, degree, lower):
+    def __init__(self, degree, lower, check_ms_context=False):
         self._regex = re.compile(_DEGREE_REQUIRED_TEMPLATE.format(degree=degree), re.I)
         self._alternative = _alternative_re(lower)
+        self._check_ms_context = check_ms_context
 
     def search(self, text):
         text = text or ""
@@ -261,6 +286,8 @@ class _StatedDegree:
             line_end = len(text) if line_end == -1 else line_end
             window = text[max(line_start, match.start() - 60):
                           min(line_end, match.end() + 60)]
+            if self._check_ms_context and _MS_NON_DEGREE_CONTEXT.search(match.group(0)):
+                continue
             if not self._alternative.search(window):
                 return match
         return None
@@ -269,7 +296,10 @@ class _StatedDegree:
 PHD_REQUIRED_RE = _StatedDegree(r"ph\.?\s*d\.?|doctorate|doctoral degree", _BELOW_PHD)
 
 MASTERS_REQUIRED_RE = _StatedDegree(
-    rf"master'?s degree|{_MS_DEGREE}|m\.?\s*sc\.?|graduate degree", _BELOW_MASTERS)
+    rf"master'?s(?: degree|\s+in\b)|{_MS_DEGREE}|m\.?\s*sc\.?|graduate degree",
+    _BELOW_MASTERS,
+    check_ms_context=True,
+)
 
 # Any mention at all, required or not. Much blunter than the two above: it
 # also fires on "a Master's is a plus", so it is opt-in.
@@ -304,16 +334,16 @@ POSTDOC_ROLE_RE = re.compile(
 # between the duration and "experience".
 EXPERIENCE_REQUIREMENT_RE = re.compile(
     r"(?:"
-    r"(?P<min>\d{1,2})\s*"
-    r"(?:\+|(?:-|–|—|to)\s*(?P<max>\d{1,2}))?\s*"
+    r"(?<![\d.])(?P<min>\d{1,2})(?:\.\d+)?\s*"
+    r"(?:\+|or\s+more\b|(?:-|–|—|to)\s*(?P<max>\d{1,2})(?:\.\d+)?)?\s*"
     r"(?:years?|yrs?)\b['’]?\s*"
     r"(?:of\s+|in\s+|with\s+)?"
-    r"(?:[\w/+#.&-]+\s+){0,6}?"
+    r"(?:[\w/+#.&,()-]+\s+){0,6}?"
     r"experience\b"
     r"|"
     r"experience\b\s*[:–-]?\s*(?:of\s+|at least\s+|minimum\s+(?:of\s+)?)?"
-    r"(?P<min2>\d{1,2})\s*"
-    r"(?:\+|(?:-|–|—|to)\s*(?P<max2>\d{1,2}))?\s*"
+    r"(?<![\d.])(?P<min2>\d{1,2})(?:\.\d+)?\s*"
+    r"(?:\+|or\s+more\b|(?:-|–|—|to)\s*(?P<max2>\d{1,2})(?:\.\d+)?)?\s*"
     r"(?:years?|yrs?)\b"
     r")",
     re.I,
@@ -338,7 +368,7 @@ _PREFERRED_HEADING = re.compile(
 _REQUIRED_HEADING = re.compile(
     r"^\W*(?:required|requirements|minimum|basic|qualifications|must[- ]haves?|"
     r"what you(?:'ll)? need|what we(?:'re)? looking for|you have|who you are|"
-    r"about you|responsibilities)\b", re.I)
+    r"about you|responsibilities|experience|skills|education)\b", re.I)
 _PREFERRED_CUE = re.compile(
     r"\b(?:preferred|a plus|nice[- ]to[- ]have|bonus|ideally|desired|desirable|"
     r"an advantage|helpful)\b", re.I)
@@ -353,7 +383,7 @@ _DEGREE_OR_BEFORE = re.compile(
 _IN_LIEU_AFTER = re.compile(r"^[^.;\n]{0,30}\b(?:in lieu of|instead of)\b", re.I)
 _DEGREE_WORD = re.compile(
     r"\b(?:bs|ba|ms|ma|phd|bachelor'?s?|master'?s?|degree|b\.s|m\.s)\b", re.I)
-_SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z])")
+_SENTENCE_END = re.compile(r"(?<!\b[A-Z]\.[A-Z]\.)(?<=[.!?])\s+(?=[A-Z])")
 
 
 def _is_requirement(sentence, match):
@@ -428,11 +458,15 @@ DISQUALIFIERS = [
      r"\b(?:now\s*(?:or|and)\s*(?:in the )?future|currently\s*(?:or|and)\s*(?:in the )?future)\b"),
     (r"\b(?:no|without)\b[^.\n]{0,80}\b(?:current or future|now or future)\b"
      r"[^.\n]{0,80}\b(?:visa|immigration|employment)\s+sponsorship\b"),
+    (r"\bwithout\b[^.\n]{0,40}\b(?:(?:visa|immigration|employment)\s+)?sponsorship\b"
+     r"[^.\n]{0,40}\b(?:now|currently)\s*(?:or|and)\s*(?:in the )?future\b"),
     (r"\b(?:must|need to)\b[^.\n]{0,80}\b(?:not require|never require)\b"
      r"[^.\n]{0,80}\bsponsorship\b"),
     (r"\bcandidates?\s+(?:requiring|who require)\b[^.\n]{0,80}"
      r"\b(?:now or in the future|current or future)\b[^.\n]{0,80}"
      r"\b(?:are not eligible|will not be considered)\b"),
+    (r"\bauthorized to work\b[^.\n]{0,100}\bwithout\b[^.\n]{0,60}"
+     r"\b(?:current or future|now or future)\b[^.\n]{0,60}\bsponsorship\b"),
 
     # Explicitly excludes OPT/CPT or temporary employment authorization.
     (r"\b(?:opt|stem opt|cpt)\b[^.\n]{0,80}"
@@ -442,8 +476,6 @@ DISQUALIFIERS = [
 
     # Requires permanent or unrestricted work authorization.
     r"\b(?:permanent|unrestricted)\s+(?:u\.?\s?s\.?\s+)?work authorization\b",
-    (r"\bauthorized to work\b[^.\n]{0,100}\bwithout\b[^.\n]{0,60}"
-     r"\b(?:current or future|now or future)\b[^.\n]{0,60}\bsponsorship\b"),
     r"\bmust be\b[^.\n]{0,80}\b(?:permanent resident|green card holder)\b",
 
     # Citizenship and regulated-access restrictions.
@@ -466,11 +498,11 @@ SPONSOR_POS_RE = [re.compile(p, re.I) for p in SPONSOR_POSITIVE]
 
 # Each authorization check, keyed by the profile flag that enables it.
 AUTHORIZATION_CHECKS = {
-    # Refuses sponsorship now or later: the first four DISQUALIFIERS. A plain
+    # Refuses sponsorship now or later: the first six DISQUALIFIERS. A plain
     # "we do not sponsor" stays allowed, because OPT is already authorization;
     # this wording also rules out the H-1B that has to follow it, and the
     # application's "now or in the future" question gets an automatic no.
-    "reject_no_future_sponsorship": DISQ_RE[:4],
+    "reject_no_future_sponsorship": DISQ_RE[:6],
     "reject_opt_excluded": [
         re.compile(r"\b(?:opt|stem opt|cpt)\b[^.\n]{0,100}"
                    r"\b(?:not accepted|not eligible|not supported|"
@@ -502,13 +534,18 @@ AUTHORIZATION_CHECKS = {
 # is skipped. Every match contains one of its words, so no result changes.
 # A pattern added above needs its words here; a test checks the counts line up.
 AUTHORIZATION_GATES = {
-    "reject_no_future_sponsorship": [("sponsor",), ("sponsorship",), ("sponsorship",), ("future",)],
+    "reject_no_future_sponsorship": [
+        ("sponsor",), ("sponsorship",), ("sponsorship",),
+        ("sponsorship",), ("future",), ("sponsorship",),
+    ],
     "reject_opt_excluded": [("opt", "cpt"), ("opt", "cpt")],
     "reject_permanent_authorization_required": [("work authorization",),
                                                 ("permanent resident", "green card holder")],
     "reject_citizenship_required": [("citizen", "person", "national"), ("citizenship",),
                                     ("only",), ("only",)],
-    "reject_clearance_roles": [("security clearance",), ("itar",), ("export",)],
+    "reject_clearance_roles": [
+        ("security clearance",), ("itar",), ("export",), ("secret", "ts/sci"),
+    ],
 }
 
 
@@ -635,8 +672,13 @@ def is_country_location(value):
 
 def matches_preferred_location(location, preferred):
     loc = (location or "").lower()
-    return any(str(p).strip().lower() in loc for p in (preferred or [])
-               if str(p).strip() and not is_country_location(p))
+    for p in (preferred or []):
+        token = str(p).strip().lower()
+        if not token or is_country_location(token):
+            continue
+        if re.search(rf"(?<![a-z0-9]){re.escape(token)}(?![a-z0-9])", loc):
+            return True
+    return False
 
 
 # ------------------------------------------------------------ US location
@@ -704,7 +746,7 @@ NON_US_COUNTRIES = {
 # still catches "Warsaw, Poland".
 NON_US_CITIES = {
     "toronto", "vancouver", "montreal", "ottawa", "calgary", "edmonton",
-    "winnipeg", "quebec city", "halifax",
+    "winnipeg", "quebec city", "halifax", "waterloo",
     "mexico city", "guadalajara", "monterrey", "sao paulo", "rio de janeiro",
     "belo horizonte", "curitiba", "porto alegre", "florianopolis", "recife",
     "bogota", "medellin", "buenos aires", "santiago", "montevideo", "quito",
@@ -716,8 +758,8 @@ NON_US_CITIES = {
     "prague", "brno", "budapest", "bucharest", "cluj", "sofia", "bratislava",
     "lisbon", "porto", "madrid", "barcelona", "milan", "turin", "athens",
     "istanbul", "ankara", "kyiv", "kiev", "lviv", "tallinn", "riga", "vilnius",
-    "belgrade", "zagreb", "ljubljana", "luxembourg city",
-    "tel aviv", "tel aviv-yafo", "herzliya", "haifa", "jerusalem", "dubai",
+    "belgrade", "zagreb", "ljubljana", "luxembourg city", "tbilisi",
+    "tel aviv", "tel aviv-yafo", "herzliya", "haifa", "jerusalem", "ra'anana", "raanana", "dubai",
     "abu dhabi", "riyadh", "doha", "cairo", "lagos", "nairobi", "cape town",
     "johannesburg", "casablanca",
     "bangalore", "bengaluru", "hyderabad", "pune", "chennai", "mumbai",
@@ -738,16 +780,43 @@ NON_US_CITIES = {
 # meant, so "Dublin, CA" and "Athens, GA" stay states.
 SHARED_CODE_CITIES = {
     "ca": {"toronto", "vancouver", "montreal", "ottawa", "calgary", "edmonton",
-           "winnipeg", "quebec city", "halifax"},
+           "winnipeg", "quebec city", "halifax", "waterloo"},
     "in": {"bangalore", "bengaluru", "hyderabad", "pune", "chennai", "mumbai",
            "delhi", "new delhi", "gurgaon", "gurugram", "noida", "kolkata",
            "ahmedabad", "kochi", "trivandrum", "chandigarh", "jaipur"},
     "de": {"berlin", "munich", "hamburg", "frankfurt", "cologne", "stuttgart"},
-    "il": {"tel aviv", "tel aviv-yafo", "herzliya", "haifa", "jerusalem"},
+    "il": {"tel aviv", "tel aviv-yafo", "herzliya", "haifa", "jerusalem",
+           "ra'anana", "raanana"},
     "id": {"jakarta"},
     "ar": {"buenos aires"},
     "co": {"bogota", "medellin"},
     "ma": {"casablanca"},
+    "wa": {"perth"},
+    "mi": {"milan"},
+}
+
+# Non-city disambiguators (countries, foreign provinces, and Tbilisi beside
+# Georgia) that keep shared state/country codes from reading as US states.
+_SHARED_CODE_TERRITORIES = {
+    "ca": {"canada", "ontario", "quebec", "british columbia", "alberta",
+           "manitoba", "nova scotia", "saskatchewan", "on", "bc", "qc",
+           "ab", "mb", "ns"},
+    "in": {"india"},
+    "de": {"germany"},
+    "il": {"israel"},
+    "id": {"indonesia"},
+    "ar": {"argentina"},
+    "co": {"colombia"},
+    "ma": {"morocco"},
+    "wa": {"australia", "western australia"},
+    "mi": {"italy"},
+    "georgia": {"tbilisi"},
+}
+
+FOREIGN_PROVINCES = {
+    "ontario", "quebec", "british columbia", "alberta", "manitoba",
+    "nova scotia", "saskatchewan", "western australia", "new south wales",
+    "queensland", "karnataka", "maharashtra", "telangana", "tamil nadu",
 }
 
 # Regions that are not the US but read as "remote-friendly".
@@ -787,18 +856,25 @@ US_CITIES = {
     "bentonville", "louisville", "new orleans", "honolulu", "anchorage",
     "washington dc", "washington, dc", "washington d.c.",
 }
-US_CITY_RE = re.compile(r"\b(?:" + "|".join(sorted(map(re.escape, US_CITIES), key=len, reverse=True)) + r")\b")
-# Whole words only, so "india" does not match "Indiana" or "Indianapolis".
-NON_US_RE = re.compile(r"\b(?:" + "|".join(sorted(map(re.escape, NON_US))) + r")\b")
+US_CITY_RE = re.compile(
+    r"(?<![a-z0-9])(?:" + "|".join(sorted(map(re.escape, US_CITIES), key=len, reverse=True)) + r")(?![a-z0-9])")
+# Whole tokens only (using alphanumeric boundaries so "u.k." works and "india"
+# does not match "Indiana").
+NON_US_RE = re.compile(
+    r"(?<![a-z0-9])(?:" + "|".join(sorted(map(re.escape, NON_US), key=len, reverse=True)) + r")(?![a-z0-9])")
+_FOREIGN_COUNTRY_OR_PROVINCE = NON_US_COUNTRIES | FOREIGN_PROVINCES | NON_US_REGIONS
+_FOREIGN_TERRITORY_RE = re.compile(
+    r"(?<![a-z0-9])(?:" + "|".join(sorted(map(re.escape, _FOREIGN_COUNTRY_OR_PROVINCE), key=len, reverse=True)) + r")(?![a-z0-9])")
 
 US_EXPLICIT = (
     "united states", "usa", "u.s.", "remote - us", "remote, us", "remote us",
-    "us remote", "remote (us)", "north america",
+    "us remote", "remote (us)",
 )
 # Whole words, so the "usa" inside "Jerusalem" and "Busan" is not the USA.
 US_EXPLICIT_RE = re.compile(r"(?<![a-z])(?:" + "|".join(map(re.escape, US_EXPLICIT)) + r")(?![a-z])")
-# The places a location names: "Seattle, Toronto or Remote" names three.
-_PLACE_SPLIT = re.compile(r"[,;|/]|\bor\b|\band\b")
+_NORTH_AMERICA_RE = re.compile(r"(?<![a-z])north america(?![a-z])")
+# The places a posting lists: "San Francisco - London" or "Seattle; Toronto".
+_PLACE_SPLIT = re.compile(r"[;|/]|\s+-\s+|\bor\b|\band\b")
 
 # A state code at the end of a segment, optionally followed by a ZIP:
 # "San Francisco, CA", "Austin, TX 78701". Deliberately anchored, because a
@@ -832,6 +908,13 @@ def _plain(text):
     return "".join(char for char in decomposed if not unicodedata.combining(char))
 
 
+def _chunk_is_foreign_territory(chunk):
+    chunk = chunk.strip()
+    if not chunk or chunk == "new mexico" or chunk.endswith(" new mexico"):
+        return False
+    return bool(_FOREIGN_TERRITORY_RE.search(chunk))
+
+
 def location_verdict(location):
     """"us", "non_us" or "unclear" for a posting's location.
 
@@ -847,21 +930,33 @@ def location_verdict(location):
         return "unclear"
     if US_EXPLICIT_RE.search(loc):
         return "us"
+    if _NORTH_AMERICA_RE.search(loc) and not _FOREIGN_TERRITORY_RE.search(loc):
+        return "us"
     # A bare code is the country's, not the state's, beside one of that
-    # country's cities in the same listed place: "IN - Bangalore" is India,
-    # "Indianapolis, IN" Indiana.
+    # country's cities/provinces in the same listed place: "IN - Bangalore" is
+    # India, "Waterloo, ON, CA" is Canada, "Perth, WA, Australia" is Australia.
     for place in _LISTING_SPLIT.split(loc):
         segments = [s.strip().rstrip(".") for s in _LOCATION_SPLIT.split(place)]
         named = set(segments)
         if any(_segment_is_us(s) for s in segments
-               if s and not named & SHARED_CODE_CITIES.get(s, set())):
+               if s and not named & (SHARED_CODE_CITIES.get(s, set())
+                                     | _SHARED_CODE_TERRITORIES.get(s, set()))):
             return "us"
-    # Before the foreign check, so "New York City or London" is a US option.
-    # Not when the same place also names somewhere abroad: "Hyderabad - Phoenix
-    # Aquila" is a building in Hyderabad.
-    if any(US_CITY_RE.search(place) and not NON_US_RE.search(place)
-           for place in _PLACE_SPLIT.split(loc)):
-        return "us"
+    # Before the foreign check, so "New York City or London" and "San Francisco
+    # - London" are US options. Reject a US city chunk when immediately followed
+    # by a foreign country/province ("San Jose, Costa Rica", "Burlington,
+    # Ontario, Canada") or when a non-exact match sits next to a foreign city
+    # ("Hyderabad, Phoenix Aquila").
+    for listing in _PLACE_SPLIT.split(loc):
+        chunks = [c.strip() for c in listing.split(",") if c.strip()]
+        for i, chunk in enumerate(chunks):
+            if not US_CITY_RE.search(chunk) or NON_US_RE.search(chunk):
+                continue
+            if i + 1 < len(chunks) and _chunk_is_foreign_territory(chunks[i + 1]):
+                continue
+            if chunk not in US_CITIES and i > 0 and NON_US_RE.search(chunks[i - 1]):
+                continue
+            return "us"
     if NON_US_RE.search(loc):
         return "non_us"
     return "unclear"
@@ -958,7 +1053,7 @@ def career_level_score(title, description, profile=None):
             PHD_REQUIRED_RE.search(description_text):
         return None, "PhD required in description", [], None
 
-    if profile.get("reject_masters_required", True) and \
+    if profile.get("reject_masters_required", True) and not phd_roles and \
             MASTERS_REQUIRED_RE.search(description_text):
         return None, "Master's required in description", [], None
 
@@ -973,8 +1068,10 @@ def career_level_score(title, description, profile=None):
 
     signals = []
     bonus = 0
+    title_only_labels = {"associate", "level I", "internship"}
     for label, pattern, points in POSITIVE_LEVEL_PATTERNS:
-        if pattern.search(text):
+        haystack = title_text if label in title_only_labels else text
+        if pattern.search(haystack):
             signals.append(label)
             bonus = max(bonus, points)
 
@@ -1163,13 +1260,29 @@ def load_previous_state(path):
         return {}, None, False
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
+    except (json.JSONDecodeError, OSError) as exc:
+        print(f"Warning: could not read state file {path} ({exc}); starting fresh.",
+              file=sys.stderr)
         return {}, None, False
-    url_keyed = data.get("version", 1) < STATE_VERSION
-    if "seen" in data:
-        return dict(data["seen"]), set(data.get("companies", [])), url_keyed
+    if not isinstance(data, dict):
+        print(f"Warning: state file {path} is malformed; starting fresh.", file=sys.stderr)
+        return {}, None, False
+    raw_version = data.get("version", 1)
+    url_keyed = (raw_version < STATE_VERSION) if isinstance(raw_version, int) else False
+    if isinstance(data.get("seen"), dict):
+        seen = {str(k): str(v) for k, v in data["seen"].items() if isinstance(v, str)}
+        raw_companies = data.get("companies")
+        companies = (
+            {str(c) for c in raw_companies if isinstance(c, str)}
+            if isinstance(raw_companies, list)
+            else None
+        )
+        return seen, companies, url_keyed
     today = datetime.now(timezone.utc).date().isoformat()
-    return {key: today for key in data.get("active_job_keys", [])}, None, url_keyed
+    active = data.get("active_job_keys")
+    if isinstance(active, list):
+        return {str(key): today for key in active if isinstance(key, str)}, None, url_keyed
+    return {}, None, url_keyed
 
 
 def save_state(path, seen, companies):
@@ -1179,13 +1292,18 @@ def save_state(path, seen, companies):
         "seen": dict(sorted(seen.items())),
         "companies": sorted(companies),
     }
-    path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    os.replace(temporary, path)
 
 
 def update_seen(seen, current_keys, today):
     """Stamp this run's keys with today and drop those unseen past retention."""
     cutoff = (today - timedelta(days=SEEN_RETENTION_DAYS)).isoformat()
-    updated = {key: day for key, day in seen.items() if day >= cutoff}
+    updated = {key: day for key, day in seen.items()
+               if isinstance(day, str) and day >= cutoff}
     updated.update({key: today.isoformat() for key in current_keys})
     return updated
 
@@ -1279,9 +1397,6 @@ def build_parser():
     parser.add_argument("--fuzzy-cutoff", type=int, default=90,
                         help="Fuzzy employer-name match threshold (0 disables)")
     parser.add_argument("--include-non-us", action="store_true")
-    parser.add_argument("--include-internships", action="store_true",
-                        help="Internships are included by default only if the "
-                             "title matches a target role")
     parser.add_argument("--reset-state", action="store_true",
                         help="Treat all current matches as new")
     parser.add_argument("--hours", type=float, default=None,
@@ -1370,14 +1485,19 @@ def _generate_report(profile, db_path, args, seen=None, tracked_companies=None,
         warnings.append(
             "No LCA data loaded, so every sponsorship score is 0 and matches "
             "rank on resume fit alone. Run `sponsorscan.py load-lca` first.")
+    if not HAVE_RAPIDFUZZ:
+        warnings.append(
+            "rapidfuzz is not installed; using slower pure-Python employer matching. "
+            "Run `pip install -r requirements.txt` for faster matching.")
 
     employer_keys = list(employers.keys())
-    fuzzy_cutoff = args.fuzzy_cutoff if HAVE_RAPIDFUZZ else 0
+    fuzzy_cutoff = args.fuzzy_cutoff
 
     results = []
     counts = {
         "disqualifier": 0, "role": 0, "career": 0,
-        "phd_title": 0, "level_title": 0, "experience_over_limit": 0,
+        "phd_title": 0, "level_title": 0, "senior_title": 0,
+        "faculty_title": 0, "postdoc_role": 0, "experience_over_limit": 0,
         "phd_required": 0, "masters_required": 0,
         "location": 0, "location_unclear": 0, "score": 0,
         "posted_too_old": 0, "posted_unknown": 0,
@@ -1409,6 +1529,11 @@ def _generate_report(profile, db_path, args, seen=None, tracked_companies=None,
             counts["posted_too_old"] += 1
             continue
 
+        role_family, role_base = classify_role(title, target_roles)
+        if not role_family:
+            counts["role"] += 1
+            continue
+
         blob = f"{title or ''}\n{description or ''}"
 
         job = {"company": company, "title": title, "location": location,
@@ -1420,11 +1545,6 @@ def _generate_report(profile, db_path, args, seen=None, tracked_companies=None,
             dropped.append(dict(job, reason=conflict))
             continue
 
-        role_family, role_base = classify_role(title, target_roles)
-        if not role_family:
-            counts["role"] += 1
-            continue
-
         level_score, exclusion_reason, level_signals, years_required = \
             career_level_score(title, description, profile)
         if level_score is None:
@@ -1433,6 +1553,12 @@ def _generate_report(profile, db_path, args, seen=None, tracked_companies=None,
                 counts["phd_title"] += 1
             elif exclusion_reason == "level II or above title":
                 counts["level_title"] += 1
+            elif exclusion_reason == "senior-level title":
+                counts["senior_title"] += 1
+            elif exclusion_reason == "faculty title":
+                counts["faculty_title"] += 1
+            elif exclusion_reason == "postdoctoral role":
+                counts["postdoc_role"] += 1
             elif exclusion_reason and exclusion_reason.endswith("+ years required"):
                 counts["experience_over_limit"] += 1
             elif exclusion_reason and exclusion_reason.startswith("PhD"):
@@ -1451,7 +1577,7 @@ def _generate_report(profile, db_path, args, seen=None, tracked_companies=None,
             counts["location_unclear"] += 1
 
         skills, skill_score = score_skills(title, description, resume_skills)
-        if role_family in FIELD_OPEN_FAMILIES and not skills:
+        if role_family.lower() in _FIELD_OPEN_LOWER and not skills:
             counts["role"] += 1  # a research title outside the profile's field
             continue
         resume_fit = min(100, role_base + skill_score)
@@ -1470,7 +1596,7 @@ def _generate_report(profile, db_path, args, seen=None, tracked_companies=None,
         # Exact employer key first, then fuzzy. DOL records legal names while
         # boards show brands, so Instacart's postings sit under Maplebear Inc.
         # `lca_name:` in companies.yaml, when the brand and the filing name differ.
-        match_name = norm_employer(lca_name) if lca_name else company_norm
+        match_name = (norm_employer(lca_name) if lca_name else "") or company_norm
         if match_name not in matches:
             matches[match_name] = match_employer(
                 match_name, employers, employer_keys, fuzzy_cutoff)
@@ -1541,12 +1667,12 @@ def _generate_report(profile, db_path, args, seen=None, tracked_companies=None,
             "lca_new_hire_share": filing_facts["lca_new_hire_share"],
             "perm_certified": filing_facts["perm_certified"],
             "job_key": key,
-            "_posted_ts": parsed_posted.timestamp() if parsed_posted else 0.0,
+            "_posted_ts": min(parsed_posted, now_utc).timestamp() if parsed_posted else 0.0,
         })
 
     results.sort(key=lambda r: (
         -r["_posted_ts"], -r["combined_score"], -r["resume_fit_score"],
-        -r["company_tier"], r["company"].lower(),
+        -r["company_tier"], (r["company"] or "").lower(),
     ))
 
     for row in results:
