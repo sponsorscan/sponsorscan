@@ -1167,3 +1167,19 @@ def test_doctor_flags_half_configured_telegram(env, status):
     assert result.status == status
     if status == "WARN":
         assert "docs/TELEGRAM_SETUP.md" in result.message and "--find-chat" in result.message
+
+
+def test_installed_mode_setup_sections_use_sponsorscan_subcommands():
+    from onboarding import setup_sections
+
+    sections = {s["id"]: s for s in setup_sections(
+        _guide_profile(email=True, sheets=True), "profiles/casey.json",
+        windows=False, installed=True,
+    )}
+    all_cmds = [cmd for s in sections.values() for st in s["steps"] for cmd in st.get("commands", [])]
+    assert "sponsorscan telegram find-chat" in all_cmds
+    assert "sponsorscan alerts check email" in all_cmds
+    assert "sponsorscan sheets install" in all_cmds
+    assert "sponsorscan sheets check" in all_cmds
+    assert not any("python scripts/" in cmd for cmd in all_cmds)
+    assert not any("pip install -r requirements-sheets.txt" in cmd for cmd in all_cmds)

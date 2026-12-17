@@ -18,6 +18,7 @@ from __future__ import annotations
 import copy
 import importlib.util
 import json
+import os
 import re
 import shlex
 import sqlite3
@@ -117,6 +118,20 @@ class CheckResult:
     remedy: str | None = None
 
 
+def is_installed_copy() -> bool:
+    """True when running from the one-line installer copy (~/.sponsorscan)."""
+    if os.environ.get("SPONSORSCAN_HOME"):
+        return True
+    here = Path(__file__).resolve().parent
+    return here.name == "app" and (here.parent / "bin").is_dir()
+
+
+def _cli(subcommand: str, installed: bool | None = None) -> str:
+    use_installed = is_installed_copy() if installed is None else installed
+    prefix = "sponsorscan" if use_installed else "python sponsorscan.py"
+    return f"{prefix} {subcommand}"
+
+
 def _count(n, singular, plural=None) -> str:
     """"1 employer" / "2 employers", so single-row setups read naturally."""
     return f"{n:,} {singular if n == 1 else (plural or singular + 's')}"
@@ -142,7 +157,7 @@ def check_lca_loaded(con, profile=None) -> CheckResult:
     if not count:
         return CheckResult(
             "LCA data", "FAIL", "No employer records loaded",
-            "python sponsorscan.py load-lca --prebuilt --replace")
+            _cli("load-lca --prebuilt --replace"))
     return CheckResult("LCA data", "OK", f"{_count(count, 'employer')} loaded")
 
 
@@ -152,7 +167,7 @@ def check_jobs_fetched(con) -> CheckResult:
     if not count:
         return CheckResult(
             "Live postings", "FAIL", "No postings fetched",
-            "python sponsorscan.py fetch-jobs --replace")
+            _cli("fetch-jobs --replace"))
     return CheckResult("Live postings", "OK", f"{_count(count, 'posting')} stored")
 
 
@@ -182,7 +197,7 @@ def warn_stale_jobs(con, today: date) -> CheckResult:
     if age > STALE_AFTER_DAYS:
         return CheckResult(
             "Posting freshness", "WARN", described,
-            "python sponsorscan.py fetch-jobs --replace")
+            _cli("fetch-jobs --replace"))
     return CheckResult("Posting freshness", "OK", described)
 
 
@@ -250,10 +265,12 @@ def warn_notification_env(profile, env, modules=SHEETS_MODULES) -> CheckResult:
 
     if notifications.get("google_sheets_enabled") and any(
             importlib.util.find_spec(m) is None for m in modules):
+        sheets_remedy = ("sponsorscan sheets install" if is_installed_copy()
+                         else "pip install -r requirements-sheets.txt")
         return CheckResult(
             "Notification config", "WARN",
             "Google Sheets is enabled but its client libraries are not installed",
-            "pip install -r requirements-sheets.txt")
+            sheets_remedy)
     return CheckResult("Notification config", "OK", "Nothing missing")
 
 
@@ -611,7 +628,8 @@ def _profile_file_command(profile, profile_path, windows) -> list[str]:
     return lines + [f"git add -f {target}"]
 
 
-def setup_sections(profile, profile_path, windows=False, db_path=None) -> list[dict]:
+def setup_sections(profile, profile_path, windows=False, db_path=None,
+                   installed: bool | None = None) -> list[dict]:
     """Every optional extra as numbered steps, for the dashboard and the terminal.
 
     Pure, like build_profile: the caller decides the shell. A step has a title,
@@ -621,10 +639,23 @@ def setup_sections(profile, profile_path, windows=False, db_path=None) -> list[d
     are always read by a hidden prompt, so they never land in command history.
     The steps are condensed from the guides each section names.
     """
+    use_installed = is_installed_copy() if installed is None else installed
     outputs = profile["output_files"]
     profile_argument = _shell_quote(profile_path, windows)
     db_argument = f" --db {_shell_quote(db_path, windows)}" if db_path is not None else ""
     new_jobs = _shell_lines([("NEW_JOBS_CSV", outputs["new_matches"])], windows)
+    doctor_cmd = f"{'sponsorscan' if use_installed else 'python sponsorscan.py'} doctor --profile {profile_argument}{db_argument}"
+    report_cmd = (f"sponsorscan run --profile {profile_argument}" if use_installed
+                  else f"python sponsor_daily_report.py --profile {profile_argument}{db_argument}")
+    tg_find = "sponsorscan telegram find-chat" if use_installed else "python scripts/send_telegram.py --find-chat"
+    tg_check = "sponsorscan telegram check" if use_installed else "python scripts/send_telegram.py --check"
+    tg_test = "sponsorscan telegram test" if use_installed else "python scripts/send_telegram.py --test"
+    tg_send = "sponsorscan telegram send" if use_installed else "python scripts/send_telegram.py"
+    email_check = "sponsorscan alerts check email" if use_installed else "python scripts/send_job_email.py --check"
+    email_send = "sponsorscan run" if use_installed else "python scripts/send_job_email.py"
+    sheets_install = "sponsorscan sheets install" if use_installed else "pip install -r requirements-sheets.txt"
+    sheets_check = "sponsorscan sheets check" if use_installed else "python scripts/update_google_sheet.py --check"
+    sheets_sync = "sponsorscan sheets sync" if use_installed else "python scripts/update_google_sheet.py"
     key_secret = ("Get-Content service-account.json -Raw | gh secret set GOOGLE_SERVICE_ACCOUNT_JSON"
                   if windows else "gh secret set GOOGLE_SERVICE_ACCOUNT_JSON < service-account.json")
     copy_workflow = (["New-Item -ItemType Directory -Force .github/workflows | Out-Null",
@@ -638,10 +669,10 @@ def setup_sections(profile, profile_path, windows=False, db_path=None) -> list[d
          "intro": [], "steps": [
              {"title": "Check the setup",
               "notes": ["Each problem it finds comes with the fix."],
-              "commands": [f"python sponsorscan.py doctor --profile {profile_argument}{db_argument}"]},
+              "commands": [doctor_cmd]},
              {"title": "Run your first report",
               "notes": ["It writes this profile's CSV files, which the alert scripts read."],
-              "commands": [f"python sponsor_daily_report.py --profile {profile_argument}{db_argument}"]},
+              "commands": [report_cmd]},
          ]},
         {"id": "telegram", "title": "Telegram alerts", "guide": "docs/TELEGRAM_SETUP.md",
          "summary": "A message on your phone when new jobs appear. The quickest extra: no Google account.",
@@ -660,16 +691,14 @@ def setup_sections(profile, profile_path, windows=False, db_path=None) -> list[d
              {"title": "Find your chat ID", "notes": [
                  "Paste the token when it is asked for; it stays hidden. The script prints "
                  "a line like TELEGRAM_CHAT_ID=987654321."],
-              "commands": [*_shell_lines([("TELEGRAM_BOT_TOKEN", None)], windows),
-                           "python scripts/send_telegram.py --find-chat"]},
+              "commands": [*_shell_lines([("TELEGRAM_BOT_TOKEN", None)], windows), tg_find]},
              {"title": "Check, then send a test message", "notes": [
                  "Use the number it printed. A \"sponsorscan is connected\" message should arrive."],
               "commands": [*_shell_lines([("TELEGRAM_CHAT_ID", "<the number it printed>")], windows),
-                           "python scripts/send_telegram.py --check",
-                           "python scripts/send_telegram.py --test"]},
+                           tg_check, tg_test]},
              {"title": "Send the new jobs after a report", "notes": [
                  "Nothing is sent when there are none."],
-              "commands": [*new_jobs, "python scripts/send_telegram.py"]},
+              "commands": [*new_jobs, tg_send]},
          ]},
         {"id": "email", "title": "Email alerts", "guide": "docs/EMAIL_SETUP.md",
          "summary": "New matches in your inbox, sent from your own Gmail account.",
@@ -705,10 +734,10 @@ def setup_sections(profile, profile_path, windows=False, db_path=None) -> list[d
                   ("GMAIL_ADDRESS", "you@gmail.com"),
                   ("GMAIL_APP_PASSWORD", None),
                   ("NOTIFICATION_EMAIL", "where-alerts-go@example.com"),
-              ], windows), "python scripts/send_job_email.py --check"]},
+              ], windows), email_check]},
              {"title": "Email the new jobs after a report", "notes": [
                  "Nothing is sent when there are none. Check your spam folder the first time."],
-              "commands": [*new_jobs, "python scripts/send_job_email.py"]},
+              "commands": [*new_jobs, email_send]},
          ]},
         {"id": "sheets", "title": "Google Sheet", "guide": "docs/GOOGLE_SHEETS_SETUP.md",
          "summary": "Every match copied into a spreadsheet you can sort and share.",
@@ -722,7 +751,7 @@ def setup_sections(profile, profile_path, windows=False, db_path=None) -> list[d
          "steps": [
              {"title": "Install the Google client libraries",
               "notes": ["Run this in your sponsorscan terminal."],
-              "commands": ["pip install -r requirements-sheets.txt"]},
+              "commands": [sheets_install]},
              {"title": "Create a Google Cloud project",
               "link": "https://console.cloud.google.com/projectcreate", "notes": [
                   'First visit only: tick the Terms of Service box and click "Agree and continue".',
@@ -772,14 +801,14 @@ def setup_sections(profile, profile_path, windows=False, db_path=None) -> list[d
               "commands": [*_shell_lines([
                   ("GOOGLE_SERVICE_ACCOUNT_JSON", "service-account.json"),
                   ("GOOGLE_SPREADSHEET_ID", "<paste the spreadsheet URL>"),
-              ], windows), "python scripts/update_google_sheet.py --check"]},
+              ], windows), sheets_check]},
              {"title": "Copy the results in after a report", "notes": [
                  "Both tabs are replaced on every run, so keep your own notes, like an "
                  "applied column, in a separate tab."],
               "commands": [*_shell_lines([
                   ("ALL_MATCHES_CSV", outputs["all_matches"]),
                   ("NEW_JOBS_CSV", outputs["new_matches"]),
-              ], windows), "python scripts/update_google_sheet.py"]},
+              ], windows), sheets_sync]},
          ]},
         {"id": "schedule", "title": "Run on a schedule", "guide": "docs/REFERENCE.md#github-actions-automation",
          "summary": "GitHub runs sponsorscan for you, so alerts arrive with your computer off.",
@@ -843,15 +872,18 @@ def _section_text(section) -> list[str]:
     return out[:-1]
 
 
-def setup_guide(profile, profile_path, windows=False, db_path=None) -> str:
+def setup_guide(profile, profile_path, windows=False, db_path=None,
+                installed: bool | None = None) -> str:
     """What to do after `setup`, as text: the checks, then each extra chosen.
 
     The dashboard's Integrations tab shows the same steps from setup_sections,
     with copy buttons, for every extra.
     """
+    use_installed = is_installed_copy() if installed is None else installed
     notifications = profile.get("notifications") or {}
     sections = {section["id"]: section
-                for section in setup_sections(profile, profile_path, windows, db_path)}
+                for section in setup_sections(profile, profile_path, windows, db_path,
+                                              installed=use_installed)}
     out = [
         "Next steps",
         "",
