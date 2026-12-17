@@ -1417,3 +1417,196 @@ def test_every_shipped_board_names_its_slug_and_employer_as_text():
     not_text = [(provider, entry) for provider, entries in companies.items() for entry in entries
                 if not all(isinstance(entry.get(key, ""), str) for key in ("slug", "name", "lca_name", "domain"))]
     assert not_text == []
+
+
+# ---------------------------------------------- Greenhouse / Lever / Ashby
+
+def _json_response(payload, status=200):
+    r = requests.Response()
+    r.status_code = status
+    r._content = json.dumps(payload).encode("utf-8")
+    return r
+
+
+def test_fetch_greenhouse_parses_dates_location_and_escaped_html(monkeypatch):
+    seen_urls = []
+    payload = {"jobs": [
+        {
+            "id": 101,
+            "title": "Software Engineer",
+            "location": {"name": "San Francisco, CA"},
+            "absolute_url": "https://boards.greenhouse.io/acme/jobs/101",
+            "first_published": "2026-03-10T14:22:00-04:00",
+            "updated_at": "2026-04-01T09:00:00-04:00",
+            "content": "&lt;p&gt;Build &lt;b&gt;APIs&lt;/b&gt;&lt;/p&gt;&lt;li&gt;Python&lt;/li&gt;",
+        },
+        {
+            "id": 102,
+            "title": "Data Analyst",
+            "location": None,
+            "absolute_url": "https://boards.greenhouse.io/acme/jobs/102",
+            "updated_at": "2026-04-02T12:00:00Z",
+            "content": "",
+        },
+    ]}
+
+    def fake_get(url, **kwargs):
+        seen_urls.append(url)
+        return _json_response(payload)
+
+    monkeypatch.setattr(requests, "get", fake_get)
+    jobs = ss.fetch_greenhouse("acme")
+    assert seen_urls == ["https://boards-api.greenhouse.io/v1/boards/acme/jobs?content=true"]
+    assert len(jobs) == 2
+    assert jobs[0]["job_key"] == "greenhouse:acme:101"
+    assert jobs[0]["source"] == "greenhouse"
+    assert jobs[0]["location"] == "San Francisco, CA"
+    # first_published wins over a later updated_at bulk edit.
+    assert jobs[0]["posted"] == "2026-03-10"
+    assert "Build APIs" in jobs[0]["description"]
+    assert "Python" in jobs[0]["description"]
+    assert jobs[1]["location"] == ""
+    assert jobs[1]["posted"] == "2026-04-02"
+
+
+def test_fetch_lever_parses_timestamp_categories_and_lists(monkeypatch):
+    seen_urls = []
+    # 2026-03-15T00:00:00Z in milliseconds
+    created_ms = 1773532800 * 1000
+    payload = [
+        {
+            "id": "abc-1",
+            "text": "Backend Engineer",
+            "categories": {"location": "New York, NY"},
+            "hostedUrl": "https://jobs.lever.co/acme/abc-1",
+            "createdAt": created_ms,
+            "descriptionPlain": "Join our platform team.",
+            "lists": [
+                {"text": "Requirements", "content": "<li>Python and SQL</li><li>0-1 years</li>"},
+            ],
+        },
+        {
+            "id": "abc-2",
+            "text": "ML Intern",
+            "categories": None,
+            "hostedUrl": "https://jobs.lever.co/acme/abc-2",
+            "createdAt": None,
+            "descriptionPlain": None,
+            "lists": None,
+        },
+    ]
+
+    def fake_get(url, **kwargs):
+        seen_urls.append(url)
+        return _json_response(payload)
+
+    monkeypatch.setattr(requests, "get", fake_get)
+    jobs = ss.fetch_lever("acme")
+    assert seen_urls == ["https://api.lever.co/v0/postings/acme?mode=json"]
+    assert len(jobs) == 2
+    assert jobs[0]["job_key"] == "lever:acme:abc-1"
+    assert jobs[0]["source"] == "lever"
+    assert jobs[0]["title"] == "Backend Engineer"
+    assert jobs[0]["location"] == "New York, NY"
+    assert jobs[0]["posted"] == "2026-03-15"
+    assert "Join our platform team." in jobs[0]["description"]
+    assert "Python and SQL" in jobs[0]["description"]
+    assert "<li>" not in jobs[0]["description"]
+    assert jobs[1]["location"] == ""
+    assert jobs[1]["posted"] == ""
+    assert jobs[1]["description"] == ""
+
+
+def test_fetch_ashby_parses_jobs_and_url_fallback(monkeypatch):
+    seen_urls = []
+    payload = {"jobs": [
+        {
+            "id": "ash-1",
+            "title": "ML Engineer",
+            "location": "Remote - US",
+            "jobUrl": "https://jobs.ashbyhq.com/acme/ash-1",
+            "applyUrl": "https://jobs.ashbyhq.com/acme/ash-1/apply",
+            "publishedAt": "2026-04-05T18:30:00.000Z",
+            "descriptionPlain": "Train models with PyTorch.",
+        },
+        {
+            "id": "ash-2",
+            "title": "Data Engineer",
+            "location": None,
+            "jobUrl": "",
+            "applyUrl": "https://jobs.ashbyhq.com/acme/ash-2/apply",
+            "publishedAt": None,
+            "descriptionPlain": "<p>SQL pipelines</p>",
+        },
+    ]}
+
+    def fake_get(url, **kwargs):
+        seen_urls.append(url)
+        return _json_response(payload)
+
+    monkeypatch.setattr(requests, "get", fake_get)
+    jobs = ss.fetch_ashby("acme")
+    assert seen_urls == ["https://api.ashbyhq.com/posting-api/job-board/acme?includeCompensation=true"]
+    assert len(jobs) == 2
+    assert jobs[0]["job_key"] == "ashby:acme:ash-1"
+    assert jobs[0]["source"] == "ashby"
+    assert jobs[0]["url"] == "https://jobs.ashbyhq.com/acme/ash-1"
+    assert jobs[0]["posted"] == "2026-04-05"
+    assert jobs[0]["description"] == "Train models with PyTorch."
+    assert jobs[1]["location"] == ""
+    assert jobs[1]["url"] == "https://jobs.ashbyhq.com/acme/ash-2/apply"
+    assert jobs[1]["posted"] == ""
+    assert jobs[1]["description"] == "SQL pipelines"
+
+
+# ------------------------------------------------------- real .xlsx loading
+
+def test_load_lca_reads_real_openpyxl_xlsx_workbook(monkeypatch, tmp_path):
+    """Exercise the openpyxl streaming reader, not just CSV fixtures."""
+    from datetime import datetime
+    import sqlite3
+
+    openpyxl = pytest.importorskip("openpyxl")
+
+    xlsx_path = tmp_path / "LCA_Disclosure_Data_FY2026_Q1.xlsx"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append([
+        "EMPLOYER_NAME", "CASE_STATUS", "JOB_TITLE", "WORKSITE_STATE",
+        "PW_WAGE_LEVEL", "DECISION_DATE", "SECONDARY_ENTITY", "NEW_EMPLOYMENT",
+    ])
+    ws.append([
+        "Acme Robotics Inc.", "Certified", "Software Engineer", "CA",
+        "Level II", datetime(2025, 11, 15), "N", 1,
+    ])
+    ws.append([
+        "Acme Robotics Inc.", "Certified - Withdrawn", "Software Engineer", "CA",
+        "Level III", datetime(2025, 12, 1), "N", 0,
+    ])
+    ws.append([
+        "Acme Robotics Inc.", "Denied", "Data Engineer", "WA",
+        "Level I", datetime(2025, 12, 10), "Y", 1,
+    ])
+    # Blank trailing row, as DOL files routinely include.
+    ws.append([None, None, None, None, None, None, None, None])
+    wb.save(xlsx_path)
+
+    monkeypatch.setattr(ss, "DB_PATH", str(tmp_path / "t.db"))
+    _load(str(xlsx_path), replace=True)
+
+    con = sqlite3.connect(tmp_path / "t.db")
+    try:
+        row = con.execute(
+            "SELECT employer_display, certified, denied, withdrawn, lvl1, lvl2, lvl3, "
+            "secondary, new_hires, first_fy, last_fy "
+            "FROM employers WHERE employer_norm = ?",
+            ("acme robotics",),
+        ).fetchone()
+        quarters = con.execute(
+            "SELECT DISTINCT fiscal_year, quarter FROM lca_quarters"
+        ).fetchall()
+    finally:
+        con.close()
+
+    assert row == ("Acme Robotics Inc.", 1, 1, 1, 1, 1, 1, 1, 2, 2026, 2026)
+    assert quarters == [(2026, 1)]

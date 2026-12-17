@@ -11,12 +11,13 @@ A job-search tool. It joins the U.S. Department of Labor's H-1B filing data
 (LCA disclosures) with live postings from public job boards (Greenhouse, Lever,
 Ashby, Workday, Eightfold for Microsoft) and Amazon's job search, then filters and
 ranks entry-level roles. Everything past the
-core report is optional: a personalized profile, email alerts, a Google Sheet,
-and a GitHub Actions schedule.
+core report is optional: a personalized profile, email or Telegram alerts, a
+Google Sheet, and a GitHub Actions schedule.
 
 | File | Role |
 |---|---|
-| `sponsorscan.py` | CLI: `load-lca`, `fetch-jobs`, `report`, `feed`, `discover`, `setup`, `doctor`, `run`, `secrets` |
+| `sponsorscan.py` | CLI: `load-lca`, `export-lca`, `fetch-jobs`, `report`, `feed`, `discover`, `setup`, `doctor`, `run`, `secrets`, `dashboard` |
+| `local_dashboard.py`, `dashboard/` | `dashboard`: local browser UI for onboarding, viewing matches, and tracking applications |
 | `jobs_feed.py` | `feed`: the day's new US postings as JSON for the website's jobs page |
 | `daily_run.py` | `run`: employer table, fetch, report, then each alert that is set up, in one command |
 | `alert_settings.py` | `secrets.env`, the owner-only file of alert settings that `secrets` writes and `run` reads |
@@ -42,9 +43,9 @@ Tests: `pip install -r requirements-dev.txt` then `python -m pytest tests -q`.
 ### Ground rules
 
 1. **Ask first what they want.** Work authorization (OPT, STEM OPT, citizen,
-   permanent resident, other), and which extras: email alerts, Google Sheets,
-   running on a schedule. Set up only what they ask for. Each extra adds
-   accounts and secrets.
+   permanent resident, other), and which extras: email alerts, Telegram alerts,
+   Google Sheets, running on a schedule. Set up only what they ask for. Each
+   extra adds accounts and secrets.
 2. **One step at a time.** Give one action, wait for the result, verify, then
    move on. Several browser steps in one message get skipped.
 3. **Run what you can; hand over what you cannot.** You can run commands, edit
@@ -52,10 +53,11 @@ Tests: `pip install -r requirements-dev.txt` then `python -m pytest tests -q`.
    Console, Google account security settings, sharing a spreadsheet, GitHub
    settings. For those, give the exact page, the button names in order, and what
    they should see when it worked.
-4. **Never ask for a secret in chat.** That means the Gmail App Password and
-   the service-account JSON key. Anything pasted into the conversation is stored
-   in its history. Use the patterns in "Handling secrets" below. If a user
-   pastes one anyway, tell them to revoke it and create a new one, then carry on.
+4. **Never ask for a secret in chat.** That means the Gmail App Password, the
+   Telegram bot token, and the service-account JSON key. Anything pasted into
+   the conversation is stored in its history. Use the patterns in "Handling
+   secrets" below. If a user pastes one anyway, tell them to revoke it and
+   create a new one, then carry on.
 5. **Never print a secret.** Do not `cat`, `type`, `Get-Content` or `Read` the
    service-account key file or `secrets.env`, and never echo
    `GMAIL_APP_PASSWORD` or `TELEGRAM_BOT_TOKEN`. If you need
@@ -64,7 +66,8 @@ Tests: `pip install -r requirements-dev.txt` then `python -m pytest tests -q`.
    `python -c "import json;print(json.load(open('service-account.json'))['client_email'])"`.
 6. **Verify every stage with its check command** before calling it done:
    `python sponsorscan.py doctor --profile profiles/<id>.json`,
-   `python scripts/send_job_email.py --check`, and
+   `python scripts/send_job_email.py --check`,
+   `python scripts/send_telegram.py --check`, and
    `python scripts/update_google_sheet.py --check`. Each prints what to fix.
    Relay that fix in plain words instead of guessing.
 7. **Mind the shell.** The user is often on Windows PowerShell, where
@@ -151,9 +154,10 @@ Run `python sponsorscan.py setup`, which is interactive. It is better for the
 user to run it in their own terminal. Alternatively, ask the questions yourself
 and write the profile with `onboarding.build_profile`/`save_profile`. Then run
 `python sponsor_daily_report.py --profile profiles/<id>.json` and `doctor`.
-The profile sets the output filenames (`output_files` in the JSON). The email
-and Sheets scripts must be pointed at the same names through `NEW_JOBS_CSV` and
-`ALL_MATCHES_CSV`, or they will look for the default `matches_48h.csv`.
+The profile sets the output filenames (`output_files` in the JSON). The email,
+Telegram, and Sheets scripts must be pointed at the same names through
+`NEW_JOBS_CSV` and `ALL_MATCHES_CSV`, or they will look for the defaults
+(`new_jobs_48h.csv` and `matches_48h.csv`).
 
 The wizard asks whether the user wants email alerts and a Google Sheet, records
 the answers in `notifications.email_enabled` and
@@ -255,11 +259,13 @@ Guide: `docs/REFERENCE.md#github-actions-automation`.
    repository cannot be made private; create a new private repository and push
    to it instead.
 4. Set the secrets for the extras they chose (see "Handling secrets"). The
-   Sheets and email steps skip themselves until their secrets exist, so a
-   missing secret shows as a skipped step rather than a failure.
-5. The runner usually cannot reach the DOL site. For OPT and STEM OPT
-   profiles, set the `LCA_FILE_URL` repository variable as REFERENCE.md
-   explains, or the first run fails with no LCA data.
+   Sheets, email, and Telegram steps skip themselves until their secrets exist,
+   so a missing secret shows as a skipped step rather than a failure.
+5. For OPT and STEM OPT profiles, the workflow loads the prebuilt LCA table
+   (`load-lca --prebuilt --replace`) from this repository's `lca-latest` release
+   automatically. Only if the prebuilt table is unreachable or the user wants to
+   host their own DOL files do they need to set the `LCA_FILE_URL` repository
+   variable as `docs/REFERENCE.md` explains.
 6. Commit, push, then trigger it: `gh workflow run sponsorscan.yml` or
    Actions > sponsorscan > Run workflow. Watch it with `gh run watch` and read
    any failing step's log with `gh run view --log-failed`.

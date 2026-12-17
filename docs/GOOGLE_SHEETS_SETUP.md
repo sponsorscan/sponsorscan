@@ -219,6 +219,8 @@ until both secrets exist:
   env:
     GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
     GOOGLE_SPREADSHEET_ID: ${{ secrets.GOOGLE_SPREADSHEET_ID }}
+    ALL_MATCHES_SHEET: All Matches ${{ env.REPORT_HOURS }}h
+    NEW_JOBS_SHEET: New Jobs ${{ env.REPORT_HOURS }}h
   run: |
     pip install -r requirements-sheets.txt
     python scripts/update_google_sheet.py
@@ -330,8 +332,8 @@ Each profile can write to:
 For a shared spreadsheet, use distinct tab names such as:
 
 ```text
-Pranav - All Matches
-Pranav - New Jobs
+OPT - All Matches
+OPT - New Jobs
 Citizen - All Matches
 Citizen - New Jobs
 ```

@@ -591,3 +591,188 @@ def test_startup_lines_stay_plain_when_piped():
     announce("http://127.0.0.1:8765", "/data/ws", stream=out)
     assert out.getvalue() == ("sponsorscan dashboard: http://127.0.0.1:8765\n"
                               "Local data: /data/ws\nPress Ctrl+C to stop.\n")
+
+
+# -------------------------------------------- fetch_public SSRF & limit guards
+
+class _FakeStreamResponse:
+    def __init__(self, status_code=200, chunks=(), headers=None):
+        self.status_code = status_code
+        self._chunks = list(chunks)
+        self.headers = headers or {}
+
+    @property
+    def is_redirect(self):
+        return self.status_code in (301, 302, 303, 307, 308) and "Location" in self.headers
+
+    def iter_content(self, chunk_size):
+        yield from self._chunks
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+
+def _fake_addrinfo(mapping):
+    def getaddrinfo(host, port, *args, **kwargs):
+        if host not in mapping:
+            raise socket.gaierror(f"unknown host {host}")
+        return [(socket.AF_INET6 if ":" in ip else socket.AF_INET,
+                 socket.SOCK_STREAM, 6, "", (ip, 0))
+                for ip in mapping[host]]
+    return getaddrinfo
+
+
+@pytest.mark.parametrize("bad_ip", [
+    "127.0.0.1",
+    "10.0.0.1",
+    "169.254.169.254",
+    "::1",
+    "fc00::1",
+    "fe80::1%eth0",
+    "::ffff:127.0.0.1",
+])
+def test_public_host_blocks_private_loopback_and_ipv6_addresses(monkeypatch, bad_ip):
+    monkeypatch.setattr(socket, "getaddrinfo", _fake_addrinfo({"target.test": [bad_ip]}))
+    assert not _public_host("target.test")
+
+
+def test_public_host_requires_every_resolved_address_to_be_public(monkeypatch):
+    monkeypatch.setattr(socket, "getaddrinfo",
+                        _fake_addrinfo({"mixed.test": ["93.184.216.34", "10.0.0.5"]}))
+    assert not _public_host("mixed.test")
+
+
+@pytest.mark.parametrize("location", [
+    "http://internal.test/secret",
+    "http://metadata.test/latest/meta-data/",
+    "file:///etc/passwd",
+])
+def test_fetch_public_blocks_redirect_to_private_or_non_http_target(monkeypatch, location):
+    import time
+    import requests
+    from local_dashboard import fetch_public
+
+    monkeypatch.setattr(socket, "getaddrinfo", _fake_addrinfo({
+        "public.test": ["93.184.216.34"],
+        "internal.test": ["127.0.0.1"],
+        "metadata.test": ["169.254.169.254"],
+    }))
+
+    calls = []
+
+    def fake_get(url, **kwargs):
+        calls.append(url)
+        return _FakeStreamResponse(302, headers={"Location": location})
+
+    monkeypatch.setattr(requests, "get", fake_get)
+    data, final = fetch_public("https://public.test/logo.png", 1024, time.monotonic() + 10)
+    assert data is None
+    assert final == location
+    # Never issued a second HTTP request to the private/non-HTTP redirect hop.
+    assert calls == ["https://public.test/logo.png"]
+
+
+def test_fetch_public_follows_public_redirect_and_caps_redirect_depth(monkeypatch):
+    import time
+    import requests
+    from local_dashboard import fetch_public
+
+    monkeypatch.setattr(socket, "getaddrinfo", _fake_addrinfo({
+        "a.test": ["93.184.216.34"],
+        "b.test": ["93.184.216.35"],
+    }))
+
+    def fake_get(url, **kwargs):
+        if url == "https://a.test/start":
+            return _FakeStreamResponse(302, headers={"Location": "https://b.test/final.png"})
+        return _FakeStreamResponse(200, chunks=[b"hello", b" world"])
+
+    monkeypatch.setattr(requests, "get", fake_get)
+    data, final = fetch_public("https://a.test/start", 1024, time.monotonic() + 10)
+    assert data == b"hello world"
+    assert final == "https://b.test/final.png"
+
+    # Infinite redirect loop stops after the maximum hop count.
+    loop_calls = []
+
+    def loop_get(url, **kwargs):
+        loop_calls.append(url)
+        return _FakeStreamResponse(302, headers={"Location": "https://a.test/loop"})
+
+    monkeypatch.setattr(requests, "get", loop_get)
+    data, _ = fetch_public("https://a.test/loop", 1024, time.monotonic() + 10)
+    assert data is None
+    assert len(loop_calls) == 5
+
+
+def test_fetch_public_enforces_size_limit_and_deadline(monkeypatch):
+    import time
+    import requests
+    from local_dashboard import fetch_public
+
+    monkeypatch.setattr(socket, "getaddrinfo", _fake_addrinfo({"public.test": ["93.184.216.34"]}))
+    monkeypatch.setattr(
+        requests, "get",
+        lambda url, **kwargs: _FakeStreamResponse(200, chunks=[b"a" * 8, b"b" * 8]),
+    )
+
+    # truncate=False refuses bodies over the byte limit.
+    data, _ = fetch_public("https://public.test/big", 10, time.monotonic() + 10, truncate=False)
+    assert data is None
+
+    # truncate=True returns the leading `limit` bytes.
+    data, _ = fetch_public("https://public.test/big", 10, time.monotonic() + 10, truncate=True)
+    assert data == b"aaaaaaaabb"
+
+    # Expired deadline stops before making any network call.
+    called = []
+    monkeypatch.setattr(requests, "get", lambda *a, **k: called.append(a))
+    data, _ = fetch_public("https://public.test/big", 10, time.monotonic() - 1)
+    assert data is None
+    assert called == []
+
+
+# --------------------------------------------------- do_POST validation edges
+
+def _raw_post(app, path, raw_body, content_type="application/json", content_length=None):
+    handler = DashboardHandler.__new__(DashboardHandler)
+    handler.server = SimpleNamespace(app=app, server_port=8765)
+    handler.path = path
+    handler.request_version = "HTTP/1.1"
+    handler.requestline = ""
+    handler.command = "POST"
+    handler.headers = Message()
+    handler.headers["Host"] = "127.0.0.1:8765"
+    handler.headers["Content-Length"] = str(len(raw_body) if content_length is None else content_length)
+    handler.headers["Content-Type"] = content_type
+    handler.headers["X-SponsorScan-Token"] = app.token
+    handler.rfile = io.BytesIO(raw_body)
+    handler.wfile = io.BytesIO()
+    handler.do_POST()
+    head, body = handler.wfile.getvalue().split(b"\r\n\r\n", 1)
+    return int(head.split(b" ")[1]), json.loads(body)
+
+
+def test_post_rejects_empty_oversized_wrong_type_and_malformed_bodies(app):
+    from local_dashboard import MAX_BODY
+
+    status, payload = _raw_post(app, "/api/profile", b"")
+    assert status == 400 and "empty" in payload["error"].lower()
+
+    status, payload = _raw_post(app, "/api/profile", b"{}", content_length=MAX_BODY + 1)
+    assert status == 400 and "large" in payload["error"].lower()
+
+    status, payload = _raw_post(app, "/api/profile", b"{}", content_type="text/plain")
+    assert status == 400 and "application/json" in payload["error"]
+
+    status, payload = _raw_post(app, "/api/profile", b"{not-json")
+    assert status == 400
+
+    status, payload = _raw_post(app, "/api/profile", b"[1, 2, 3]")
+    assert status == 400 and "JSON object" in payload["error"]
+
+    status, payload = _raw_post(app, "/api/unknown", b"{}")
+    assert status == 404
