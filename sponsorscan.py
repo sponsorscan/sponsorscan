@@ -70,6 +70,26 @@ def default_companies():
     return "companies.yaml" if os.path.isfile("companies.yaml") else str(CODE_DIR / "companies.yaml")
 
 
+def _resolve_caller_path(path_value):
+    """Resolve a relative CLI path against SPONSORSCAN_CALLER_CWD when needed.
+
+    Installed-copy launchers `cd` into SPONSORSCAN_HOME before invoking Python,
+    so a user running `sponsorscan load-lca ./LCA.xlsx` from ~/Downloads passes
+    a path relative to their original directory.
+    """
+    if not path_value or _is_url(str(path_value)):
+        return path_value
+    p = Path(path_value)
+    if p.is_absolute() or p.exists():
+        return str(p)
+    caller_cwd = os.environ.get("SPONSORSCAN_CALLER_CWD")
+    if caller_cwd:
+        candidate = Path(caller_cwd) / p
+        if candidate.exists():
+            return str(candidate)
+    return str(p)
+
+
 # ---------------------------------------------------------------- normalization
 
 # Suffixes and filler tokens stripped before matching employer names. "Google
@@ -468,7 +488,7 @@ def cmd_load_lca(args):
             "ones from the DOL site, or pass --prebuilt for the table sponsorscan "
             "publishes.")
 
-    sources = _resolve_latest_lca() if args.latest else paths
+    sources = _resolve_latest_lca() if args.latest else [_resolve_caller_path(p) for p in paths]
     for src in sources:  # before any download, which can take minutes
         if not _is_url(src) and not os.path.exists(src):
             raise SystemExit(f"No such file: {src}")
@@ -1955,9 +1975,9 @@ def cmd_doctor(args):
     import onboarding
 
     results = onboarding.run_checks(
-        db_path=args.db or DB_PATH,
-        companies_path=args.companies,
-        profile_path=args.profile,
+        db_path=_resolve_caller_path(args.db) if args.db else DB_PATH,
+        companies_path=_resolve_caller_path(args.companies),
+        profile_path=_resolve_caller_path(args.profile) if args.profile else None,
         # What `run` will use: the terminal's variables, then the saved settings.
         env=alert_settings.environment(),
         today=datetime.date.today())
@@ -1971,7 +1991,8 @@ def cmd_run(args):
     import alert_settings
     import daily_run
 
-    profile = daily_run.pick_profile(args.profile)
+    explicit = _resolve_caller_path(args.profile) if args.profile else None
+    profile = daily_run.pick_profile(explicit)
     print(f"Profile: {profile.resolve()}")
     results = daily_run.run(profile, db_path=DB_PATH, code_dir=CODE_DIR,
                             pointer_url=PREBUILT_LCA_URL, headers=UA,
@@ -1979,6 +2000,73 @@ def cmd_run(args):
     print(daily_run.summary(results))
     if daily_run.failed(results):
         raise SystemExit(1)
+
+
+def _run_alert_script(script_name: str, extra_args: list[str]) -> int:
+    import subprocess
+
+    import alert_settings
+
+    env = alert_settings.environment()
+    return subprocess.run(
+        [sys.executable, str(CODE_DIR / "scripts" / script_name), *extra_args],
+        env=env,
+    ).returncode
+
+
+def cmd_alerts(args):
+    """Check one or all configured alerts using saved secrets and terminal env."""
+    import alert_settings
+
+    if args.alerts_cmd == "check":
+        env = alert_settings.environment()
+        targets = [args.target] if args.target else [
+            name for name, (state, _) in alert_settings.alerts(env).items() if state == "on"
+        ]
+        if not targets:
+            raise SystemExit(
+                "No alert is fully configured yet. Run `sponsorscan secrets` first, "
+                "or specify one: `sponsorscan alerts check email|telegram|sheets`."
+            )
+        failed = []
+        for name in targets:
+            script = alert_settings.ALERTS[name][0]
+            print(f"Checking {name}:", flush=True)
+            if _run_alert_script(script, ["--check"]) != 0:
+                failed.append(name)
+        if failed:
+            raise SystemExit(1)
+
+
+def cmd_telegram(args):
+    """Run Telegram helper commands without needing `python` on PATH."""
+    flag_map = {"find-chat": ["--find-chat"], "check": ["--check"], "test": ["--test"], "send": []}
+    code = _run_alert_script("send_telegram.py", flag_map[args.telegram_cmd])
+    if code != 0:
+        raise SystemExit(code)
+
+
+def cmd_sheets(args):
+    """Install optional Google Sheets libraries or check/sync the sheet."""
+    import subprocess
+
+    if args.sheets_cmd == "install":
+        req = CODE_DIR / "requirements-sheets.txt"
+        home = os.environ.get("SPONSORSCAN_HOME")
+        uv = Path(home) / "bin" / ("uv.exe" if os.name == "nt" else "uv") if home else None
+        if uv and uv.is_file():
+            cmd = [str(uv), "pip", "install", "--python", sys.executable, "-r", str(req)]
+        else:
+            cmd = [sys.executable, "-m", "pip", "install", "-r", str(req)]
+        code = subprocess.run(cmd).returncode
+        if code != 0:
+            raise SystemExit(code)
+        print("Google Sheets client libraries installed.")
+        return
+    extra = ["--check"] if args.sheets_cmd == "check" else []
+    code = _run_alert_script("update_google_sheet.py", extra)
+    if code != 0:
+        raise SystemExit(code)
 
 
 def cmd_secrets(args):
@@ -2137,6 +2225,28 @@ def main():
     sec.add_argument("--clear", action="store_true", help="Delete the saved settings")
     sec.set_defaults(func=cmd_secrets)
 
+    al = sub.add_parser("alerts", help="Check configured alert integrations")
+    al_sub = al.add_subparsers(dest="alerts_cmd", required=True)
+    al_chk = al_sub.add_parser("check", help="Run --check for one or all configured alerts")
+    al_chk.add_argument("target", nargs="?", choices=("email", "telegram", "sheets"),
+                        help="Alert to check (omit to check every configured alert)")
+    al.set_defaults(func=cmd_alerts)
+
+    tg = sub.add_parser("telegram", help="Set up and test Telegram alerts")
+    tg_sub = tg.add_subparsers(dest="telegram_cmd", required=True)
+    tg_sub.add_parser("find-chat", help="Print chat IDs that have messaged your bot")
+    tg_sub.add_parser("check", help="Confirm your bot token and chat ID without sending")
+    tg_sub.add_parser("test", help="Send one short test message")
+    tg_sub.add_parser("send", help="Send new jobs from NEW_JOBS_CSV")
+    tg.set_defaults(func=cmd_telegram)
+
+    sh = sub.add_parser("sheets", help="Install Google Sheets support and check/sync your sheet")
+    sh_sub = sh.add_subparsers(dest="sheets_cmd", required=True)
+    sh_sub.add_parser("install", help="Install Google Sheets client libraries")
+    sh_sub.add_parser("check", help="Confirm key, spreadsheet ID, and Editor sharing")
+    sh_sub.add_parser("sync", help="Copy report CSVs into the Google Sheet")
+    sh.set_defaults(func=cmd_sheets)
+
     dashboard = sub.add_parser("dashboard", help="Open your local job and application dashboard")
     dashboard.add_argument("--profile", default=None,
                            help="Existing profile; otherwise use the local onboarding screen")
@@ -2150,6 +2260,10 @@ def main():
 
     def open_dashboard(args):
         from local_dashboard import run_dashboard
+        if args.profile:
+            args.profile = _resolve_caller_path(args.profile)
+        if args.db:
+            args.db = _resolve_caller_path(args.db)
         run_dashboard(args)
 
     dashboard.set_defaults(func=open_dashboard)

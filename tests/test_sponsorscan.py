@@ -1417,3 +1417,47 @@ def test_every_shipped_board_names_its_slug_and_employer_as_text():
     not_text = [(provider, entry) for provider, entries in companies.items() for entry in entries
                 if not all(isinstance(entry.get(key, ""), str) for key in ("slug", "name", "lca_name", "domain"))]
     assert not_text == []
+
+
+def test_resolve_caller_path_uses_caller_cwd_for_relative_paths(tmp_path, monkeypatch):
+    caller = tmp_path / "caller"
+    home = tmp_path / "home"
+    caller.mkdir()
+    home.mkdir()
+    lca = caller / "lca.csv"
+    lca.write_text("header\n", encoding="utf-8")
+
+    monkeypatch.chdir(home)
+    monkeypatch.setenv("SPONSORSCAN_CALLER_CWD", str(caller))
+    assert ss._resolve_caller_path("lca.csv") == str(lca)
+    assert ss._resolve_caller_path("https://example.com/a.xlsx") == "https://example.com/a.xlsx"
+
+
+def test_installed_subcommands_dispatch_telegram_alerts_and_sheets(tmp_path, monkeypatch):
+    import argparse
+    import subprocess
+
+    ran = []
+
+    class FakeProc:
+        returncode = 0
+
+    def fake_run(cmd, **_kw):
+        ran.append(cmd)
+        return FakeProc()
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    ss.cmd_telegram(argparse.Namespace(telegram_cmd="find-chat"))
+    assert ran[-1][1].endswith("send_telegram.py") and "--find-chat" in ran[-1]
+
+    ss.cmd_alerts(argparse.Namespace(alerts_cmd="check", target="email"))
+    assert ran[-1][1].endswith("send_job_email.py") and "--check" in ran[-1]
+
+    fake_home = tmp_path / "install"
+    uv_bin = fake_home / "bin" / ("uv.exe" if ss.os.name == "nt" else "uv")
+    uv_bin.parent.mkdir(parents=True)
+    uv_bin.write_text("uv", encoding="utf-8")
+    monkeypatch.setenv("SPONSORSCAN_HOME", str(fake_home))
+    ss.cmd_sheets(argparse.Namespace(sheets_cmd="install"))
+    assert ran[-1][0] == str(uv_bin)
+    assert "requirements-sheets.txt" in ran[-1][-1]
