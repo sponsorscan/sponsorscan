@@ -333,6 +333,25 @@ def test_sync_preserves_sheet_when_write_fails():
     assert service.calls("batchClear") == []
 
 
+def test_a_request_that_keeps_failing_raises_after_its_last_attempt(monkeypatch):
+    monkeypatch.setattr(sheet.time, "sleep", lambda _s: None)
+
+    class Failing:
+        def __init__(self, status):
+            self.status, self.tries = status, 0
+
+        def execute(self):
+            self.tries += 1
+            raise http_error(self.status, b"")
+
+    for status, tries in ((503, 4), (403, 1)):
+        request = Failing(status)
+        with pytest.raises(Exception) as failure:
+            sheet._execute(request)
+        assert failure.value.resp.status == status
+        assert request.tries == tries
+
+
 def test_sync_retries_transient_429_and_chunks_large_tabs(monkeypatch):
     monkeypatch.setattr(sheet.time, "sleep", lambda _s: None)
     monkeypatch.setattr(sheet, "SYNC_CHUNK_ROWS", 2)

@@ -283,15 +283,15 @@ def _retry_delay(exc: Exception, attempt: int) -> float:
 
 def _execute(request, attempts: int = 4):
     """Execute one Google API request, retrying transient 429/5xx failures."""
-    for attempt in range(attempts):
+    for attempt in range(attempts - 1):
         try:
             return request.execute()
         except Exception as exc:
             status = getattr(getattr(exc, "resp", None), "status", None)
-            if status in RETRYABLE_STATUSES and attempt + 1 < attempts:
-                time.sleep(_retry_delay(exc, attempt))
-                continue
-            raise
+            if status not in RETRYABLE_STATUSES:
+                raise
+            time.sleep(_retry_delay(exc, attempt))
+    return request.execute()  # the last attempt's error goes to the caller
 
 
 def fetch_spreadsheet(service, spreadsheet_id: str) -> dict:
