@@ -208,7 +208,11 @@ python sponsorscan.py fetch-jobs --replace
 This reads the boards listed in `companies.yaml`, fetches current postings, and
 stores them in `sponsorscan.db`.
 
-Use `--replace` when you want the jobs table to represent the latest full fetch.
+Use `--replace` when you want the jobs table to represent the latest fetch. Each
+employer's stored postings are replaced once its boards answer. A board that
+fails keeps its earlier postings, and stopping a fetch part way loses nothing
+already stored. Employers you removed from `companies.yaml` are dropped. With
+`--providers` or `--skip-providers`, only the fetched providers' postings change.
 Run the same command again whenever you want refreshed postings.
 
 | Flag | Effect |
@@ -231,8 +235,12 @@ companies:
 Workday's job list has no descriptions, and the report needs them to check for
 citizenship, degree and experience requirements. So `fetch-jobs` reads the whole
 list but opens only postings from the last two days, one request each. Large
-employers list thousands of jobs, so a Workday fetch takes minutes rather than
-seconds.
+employers list thousands of jobs, and Workday often asks for slower requests, so
+the default list's Workday boards can take from half an hour to a few hours. A
+board that takes over 10 minutes is recorded as failed, and the fetch moves on.
+To get everything else first, run `fetch-jobs --replace --skip-providers workday`
+and then `fetch-jobs --replace --providers workday`; the dashboard does this for
+you.
 
 | Flag | Effect |
 |---|---|
