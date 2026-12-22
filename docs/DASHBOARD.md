@@ -164,9 +164,15 @@ profile starts a separate application view, though old records remain stored.
   postings from the internet.
 - **Fetch jobs** runs the existing collector in the background. **Load employer
   history** updates the prebuilt LCA data. Only one update runs at a time.
-- Updates are staged separately. A failed update or a fetch where no board
-  succeeds leaves the previous database intact. Partial board failures are
-  reported, and the published feed can then be incomplete.
+- A fetch reads every board except Workday's first, and their matches appear when
+  that part is done, usually within about 10 minutes. Workday follows. It is much
+  slower, from half an hour to a few hours, so each employer's jobs are saved as
+  it finishes and Matches refreshes about once a minute. The status shows how many
+  boards are done.
+- Fetched jobs are saved employer by employer. A board that fails, or takes too
+  long, keeps its earlier jobs and is reported, and stopping a fetch loses nothing
+  already saved. The employer history is staged separately, so a failed load
+  leaves the previous data intact.
 - Saved applications keep their own job snapshots. Changing the feed or the
   report window does not remove application history.
 - Browsing and saving in the dashboard do not write CSV reports, mark jobs as

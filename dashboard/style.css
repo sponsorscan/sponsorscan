@@ -552,7 +552,7 @@ form label.role-choice { display: flex; align-items: center; gap: 9px; padding: 
   .spinner { border-top-color: var(--line-strong); border-right-color: var(--ink); }
 }
 .loading { margin: 0; padding: 28px 20px; font-size: 14px; color: var(--muted); text-align: center; }
-.task-line { animation: line-in .35s var(--ease); }
+.task-line { animation: line-in .35s var(--ease); color: var(--muted); }
 @keyframes line-in { from { opacity: 0; transform: translateY(4px); } }
 /* A one-line status centers on its spinner. */
 .task-status { align-items: center; }

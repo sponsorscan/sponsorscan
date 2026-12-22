@@ -7,12 +7,16 @@ import os
 import socket
 import sqlite3
 import struct
+import subprocess
+import time
+from contextlib import closing
 from email.message import Message
 from http.server import ThreadingHTTPServer
 from types import SimpleNamespace
 
 import pytest
 
+import local_dashboard
 from local_dashboard import (ApplicationStore, Dashboard, DashboardHandler, _public_host,
                              DashboardServer, icon_candidates, image_kind, safe_url)
 from onboarding import build_profile, save_profile
@@ -337,24 +341,173 @@ def make_feed(path, successful=1, failed=0, title="Old job"):
             con.execute("INSERT INTO fetch_failures VALUES (?)", (str(i),))
 
 
-def test_failed_update_preserves_previous_feed(app, tmp_path):
+def test_empty_history_update_preserves_previous_data(app, tmp_path):
     make_feed(app.db_path)
     staging = tmp_path / "stage.db"
-    make_feed(staging, successful=0, failed=2, title=None)
+    make_feed(staging)
     before = app.db_path.read_bytes()
-    with pytest.raises(RuntimeError, match="previous feed"):
-        app.publish_update(staging, "fetch", app.database_signature())
+    with pytest.raises(RuntimeError, match="previous data was kept"):
+        app.publish_update(staging, app.database_signature())
     assert app.db_path.read_bytes() == before
 
 
-def test_partial_update_is_reported_and_success_is_published(app, tmp_path):
-    make_feed(app.db_path)
-    staging = tmp_path / "stage.db"
-    make_feed(staging, successful=1, failed=1, title="New job")
-    message = app.publish_update(staging, "fetch", app.database_signature())
-    assert "1 job board did not respond" in message
-    with sqlite3.connect(app.db_path) as con:
-        assert con.execute("SELECT title FROM jobs").fetchone()[0] == "New job"
+# ------------------------------------------------------------- fetching jobs
+#
+# These run the real fetch-jobs command in its own process, on fake boards that
+# WORKDAY steers: "ok", "refused", or "wait" for a file named `go`.
+
+FAKE_CLI = """
+import os, sys, time
+from pathlib import Path
+sys.path.insert(0, {root!r})
+import requests
+import sponsorscan as ss
+
+HERE = Path(__file__).parent
+
+def board(provider):
+    def fetch(slug, max_age_days=None):
+        mode = os.environ["WORKDAY"] if provider == "workday" else os.environ["OTHERS"]
+        if mode == "refused":
+            raise requests.ConnectionError("refused")
+        if mode == "crash":
+            os._exit(3)
+        if mode == "wait" and slug == "slow":
+            for _ in range(600):
+                if (HERE / "go").exists():
+                    break
+                time.sleep(0.05)
+        return [{{"job_key": f"{{provider}}:{{slug}}:1", "source": provider, "title": "Engineer",
+                  "location": "Austin, TX", "url": "https://example.com", "posted": "2026-12-01",
+                  "description": "Python."}}]
+    return fetch
+
+ss.FETCHERS = {{name: board(name) for name in ss.FETCHERS}}
+ss.main()
+"""
+
+
+@pytest.fixture
+def fetching(tmp_path, monkeypatch):
+    """A dashboard whose Fetch jobs runs FAKE_CLI."""
+    cli = tmp_path / "cli"
+    cli.mkdir()
+    (cli / "sponsorscan.py").write_text(FAKE_CLI.format(root=str(local_dashboard.ROOT)),
+                                        encoding="utf-8")
+    companies = tmp_path / "companies.yaml"
+    companies.write_text("companies:\n  greenhouse:\n    - {slug: acme, name: Acme}\n"
+                         "  workday:\n    - {slug: fast, name: Fast}\n"
+                         "    - {slug: slow, name: Slow}\n"
+                         "  amazon:\n    - {slug: all, name: Amazon}\n", encoding="utf-8")
+    monkeypatch.setattr(local_dashboard, "ROOT", cli)
+    monkeypatch.setenv("WORKDAY", "ok")
+    monkeypatch.setenv("OTHERS", "ok")
+    app = Dashboard(tmp_path / "data" / "jobs.db", tmp_path / "workspace", companies=companies)
+    app.go = cli / "go"
+    yield app
+    app.go.touch()
+    app.close()
+
+
+def wait_until(check, seconds=30):
+    deadline = time.monotonic() + seconds
+    while not check():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.05)
+
+
+def fetch(app):
+    app.start_task("fetch")
+    wait_until(lambda: not app.task["running"])
+    return app.task
+
+
+def companies_in(app):
+    with closing(sqlite3.connect(app.db_path)) as con:
+        return {row[0] for row in con.execute("SELECT company FROM jobs")}
+
+
+def test_other_boards_show_while_workday_is_still_loading(fetching, monkeypatch):
+    monkeypatch.setenv("WORKDAY", "wait")
+    fetching.start_task("fetch")
+    wait_until(lambda: "1 of 2 employers" in fetching.task_status()["message"])
+    status = fetching.task_status()
+    assert status["running"] and status["ready"] == 2
+    # Amazon is listed after Workday, and the finished Workday employer is saved too.
+    assert companies_in(fetching) == {"Acme", "Amazon", "Fast"}
+    fetching.go.touch()
+    wait_until(lambda: not fetching.task["running"])
+    assert fetching.task == {"running": False, "error": False,
+                             "message": "Update complete. Your matches are ready to refresh."}
+    assert companies_in(fetching) == {"Acme", "Amazon", "Fast", "Slow"}
+
+
+def test_closing_during_workday_keeps_everything_collected(fetching, monkeypatch):
+    monkeypatch.setenv("WORKDAY", "wait")
+    fetching.start_task("fetch")
+    wait_until(lambda: "1 of 2 employers" in fetching.task_status()["message"])
+    fetching.close()
+    wait_until(lambda: not fetching.task["running"])
+    assert companies_in(fetching) == {"Acme", "Amazon", "Fast"}
+
+
+def test_a_refusing_workday_removes_nothing(fetching, monkeypatch):
+    fetch(fetching)
+    monkeypatch.setenv("WORKDAY", "refused")
+    task = fetch(fetching)
+    assert not task["error"] and "2 job boards did not respond" in task["message"]
+    assert companies_in(fetching) == {"Acme", "Amazon", "Fast", "Slow"}
+
+
+def test_a_fetch_where_every_board_fails_keeps_the_previous_jobs(fetching, monkeypatch):
+    fetch(fetching)
+    monkeypatch.setenv("WORKDAY", "refused")
+    monkeypatch.setenv("OTHERS", "refused")
+    task = fetch(fetching)
+    assert task["error"] and "No job board could be read" in task["message"]
+    assert companies_in(fetching) == {"Acme", "Amazon", "Fast", "Slow"}
+
+
+def test_a_time_limit_still_lets_workday_load(fetching, monkeypatch):
+    run = fetching._run_command
+
+    def too_slow_after_the_boards(command, database, timeout=None, append=False):
+        run(command, database, append=append)
+        if timeout:
+            raise subprocess.TimeoutExpired(command, timeout)
+        return 0
+
+    monkeypatch.setattr(fetching, "_run_command", too_slow_after_the_boards)
+    task = fetch(fetching)
+    assert task["error"] and "within 30 minutes" in task["message"]
+    assert "Command" not in task["message"], "the raw exception must not reach the page"
+    assert companies_in(fetching) == {"Acme", "Amazon", "Fast", "Slow"}
+
+
+def test_a_command_past_its_time_limit_is_stopped(fetching, monkeypatch):
+    monkeypatch.setenv("WORKDAY", "wait")
+    fetching.db_path.parent.mkdir(parents=True)
+    with pytest.raises(subprocess.TimeoutExpired):
+        fetching._run_command(["fetch-jobs", "--providers", "workday", "--companies",
+                               str(fetching.companies)], fetching.db_path, timeout=0.2)
+    assert fetching.process.poll() is not None
+
+
+def test_a_crashed_fetch_says_what_was_kept(fetching, monkeypatch):
+    monkeypatch.setenv("WORKDAY", "crash")
+    task = fetch(fetching)
+    assert task["error"] and "already collected were kept" in task["message"]
+    assert companies_in(fetching) == {"Acme", "Amazon"}
+
+
+def test_a_slow_history_load_is_explained(app, monkeypatch):
+    def slow(command, database, timeout=None, append=False):
+        raise subprocess.TimeoutExpired(command, timeout)
+
+    monkeypatch.setattr(app, "_run_command", slow)
+    app._run_task(app._load_history)
+    assert app.task["error"] and "more than 30 minutes" in app.task["message"]
+    assert "Command" not in app.task["message"]
 
 
 def test_failed_boards_are_named_by_company(app):
@@ -412,8 +565,11 @@ def test_concurrent_external_update_is_not_overwritten(app, tmp_path):
     before = app.db_path.read_bytes()
     staging = tmp_path / "stage.db"
     make_feed(staging)
+    with closing(sqlite3.connect(staging)) as con:
+        con.execute("INSERT INTO employers VALUES ('Acme')")
+        con.commit()
     with pytest.raises(RuntimeError, match="changed during"):
-        app.publish_update(staging, "fetch", (-1, -1))
+        app.publish_update(staging, (-1, -1))
     assert app.db_path.read_bytes() == before
 
 
