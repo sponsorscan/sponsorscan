@@ -22,7 +22,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  analyze:
+  scan:
     strategy:
       fail-fast: false
       matrix:
@@ -42,3 +42,20 @@ jobs:
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           category: "/language:${{ matrix.language }}"
+
+  # Branch protection on main requires a check named exactly "analyze", but a
+  # matrix job reports one check per language. This job sums them up under that
+  # name. It always runs, because GitHub counts a skipped required check as passed.
+  analyze:
+    needs: scan
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Fail unless every language was scanned
+        env:
+          RESULT: ${{ needs.scan.result }}
+        run: |
+          echo "CodeQL scans: $RESULT"
+          test "$RESULT" = success
