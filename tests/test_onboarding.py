@@ -1,6 +1,8 @@
 """Onboarding checks and the setup wizard's profile assembly."""
 
 import sqlite3
+import subprocess
+import sys
 from datetime import date
 
 import pytest
@@ -709,7 +711,7 @@ def test_email_guide_explains_the_app_password_and_hides_it():
     guide = setup_guide(_guide_profile(email=True), "p.json", windows=True)
     assert "https://myaccount.google.com/apppasswords" in guide
     assert "https://myaccount.google.com/signinoptions/twosv" in guide
-    assert '$env:GMAIL_APP_PASSWORD = Read-Host' in guide
+    assert 'Read-Host "GMAIL_APP_PASSWORD" -AsSecureString' in guide
     # the profile's own CSV, not the default matches_48h.csv
     assert "$env:NEW_JOBS_CSV = 'casey_new_jobs_48h.csv'" in guide
     assert "send_job_email.py --check" in guide
@@ -772,6 +774,7 @@ def test_setup_guide_passes_custom_database_only_to_doctor_and_report(windows):
 def test_posix_guide_reads_the_password_without_echo():
     guide = setup_guide(_guide_profile(email=True), "p.json", windows=False)
     assert "read -s" in guide
+    assert "read -s -p" not in guide  # zsh rejects -p (coprocess)
     assert "GMAIL_APP_PASSWORD=" not in guide
 
 
@@ -1147,7 +1150,7 @@ def test_setup_sections_cover_every_extra_and_hide_secrets(windows):
     commands = [command for section in sections.values() for step in section["steps"]
                 for command in step.get("commands", [])]
     token = next(line for line in commands if "TELEGRAM_BOT_TOKEN" in line and "gh " not in line)
-    assert ("Read-Host" in token) if windows else ("read -s" in token)
+    assert ("Read-Host" in token and "-AsSecureString" in token) if windows else ("read -s" in token)
     # A dashboard profile lives outside profiles/, so the schedule copies it in.
     schedule = [command for step in sections["schedule"]["steps"] for command in step.get("commands", [])]
     assert "git add -f profiles/casey.json" in schedule
@@ -1166,4 +1169,106 @@ def test_doctor_flags_half_configured_telegram(env, status):
     result = warn_notification_env(profile, env=env)
     assert result.status == status
     if status == "WARN":
-        assert "docs/TELEGRAM_SETUP.md" in result.message and "--find-chat" in result.message
+        assert "docs/TELEGRAM_SETUP.md" in result.message
+        expected_hint = "--find-chat" if "TELEGRAM_BOT_TOKEN" in env else "@BotFather"
+        assert expected_hint in result.message
+
+
+def test_collect_answers_preserves_candidate_name_with_unknown_skills():
+    from onboarding import collect_answers
+
+    replies = iter([
+        "Jane Doe",       # name
+        "",               # profile_id
+        "us_citizen",     # work authorization by name
+        "Software Engineer",
+        "Python, CustomFramework",
+        "1",              # rating Python
+        "2",              # rating CustomFramework
+        "Austin, TX",
+        "-2",             # invalid negative experience -> clamped to 0
+        "0",              # invalid zero hours -> default 48
+        "n",
+        "n",
+    ])
+    notes = []
+    answers = collect_answers(lambda _p, d="": next(replies, d), notify=notes.append)
+    assert answers["name"] == "Jane Doe"
+    assert answers["work_authorization"] == "us_citizen"
+    assert answers["max_required_experience"] == 0
+    assert answers["report_hours"] == 48
+    assert any("CustomFramework" in n for n in notes)
+
+
+def test_run_setup_loops_past_multiple_existing_profile_collisions(tmp_path):
+    from onboarding import run_setup
+
+    (tmp_path / "jane.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "jane_2.json").write_text("{}", encoding="utf-8")
+    replies = iter([
+        "Jane", "jane", "1", "Software Engineer", "Python", "1", "", "1", "48", "n", "n",
+        "n", "jane_2",   # refuse overwrite jane.json, pick colliding jane_2
+        "n", "jane_3",   # refuse overwrite jane_2.json, pick jane_3
+    ])
+    saved = run_setup(lambda _p, d="": next(replies, d), profiles_dir=tmp_path)
+    assert saved.name == "jane_3.json"
+    assert (tmp_path / "jane_2.json").read_text(encoding="utf-8") == "{}"
+
+
+def test_doctor_recovers_a_database_whose_writer_was_killed(tmp_path):
+    db = tmp_path / "jobs.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE jobs (id, posted, note)")
+    con.executemany("INSERT INTO jobs VALUES (?, '2026-12-20', ?)",
+                    [(i, "a" * 500) for i in range(5000)])
+    con.commit()
+    con.close()
+    # A tiny cache makes SQLite write into the file before the commit that never comes.
+    subprocess.run([sys.executable, "-c",
+                    "import os, sqlite3, sys\n"
+                    "con = sqlite3.connect(sys.argv[1])\n"
+                    "con.execute('PRAGMA cache_size=5')\n"
+                    "con.execute(\"UPDATE jobs SET note = 'b'\")\n"
+                    "os._exit(9)", str(db)])
+    assert (tmp_path / "jobs.db-journal").exists()
+    results = run_checks(db_path=db, companies_path=tmp_path / "none.yaml",
+                         profile_path=None, env={}, today=date(2026, 12, 22))
+    assert next(r for r in results if r.name == "Database").status == "OK"
+
+
+def test_doctor_handles_corrupt_db_directory_db_and_half_telegram(tmp_path):
+    from datetime import date
+
+    from onboarding import check_companies_file, check_database, run_checks, warn_notification_env
+
+    bad_db = tmp_path / "corrupt.db"
+    bad_db.write_bytes(b"not sqlite")
+    bad_yaml = tmp_path / "companies.yaml"
+    bad_yaml.write_text("- not-a-mapping\n", encoding="utf-8")
+    results = run_checks(bad_db, bad_yaml, None, {}, today=date(2026, 11, 30))
+    by_name = {r.name: r for r in results}
+    assert by_name["Database"].status == "FAIL"
+    assert by_name["Company list"].status == "FAIL"
+    assert check_database(tmp_path).status == "FAIL"
+    assert check_companies_file(bad_yaml).status == "FAIL"
+
+    warn = warn_notification_env({}, {"TELEGRAM_CHAT_ID": "123"})
+    assert warn.status == "WARN"
+    assert "@BotFather" in warn.message and "--find-chat" not in warn.message
+
+
+def test_permanent_resident_profile_still_rejects_citizenship_required():
+    p = build_profile(
+        name="Alex", profile_id="alex", work_authorization="permanent_resident",
+        target_roles=[], skills={}, preferred_locations=[],
+        max_required_experience=1, report_hours=48,
+    )
+    assert p["reject_citizenship_required"] is True
+    assert p["reject_permanent_authorization_required"] is False
+
+
+def test_latest_lca_links_count_zero_returns_empty():
+    from onboarding import latest_lca_links
+
+    html = '<a href="LCA_Disclosure_Data_FY2026_Q2.xlsx">Q2</a>'
+    assert latest_lca_links(html, count=0) == []

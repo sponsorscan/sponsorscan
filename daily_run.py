@@ -61,9 +61,24 @@ def _loaded_sources(db_path):
         return set()
     try:
         with closing(sqlite3.connect(db_path)) as con:
-            return {row[0] for row in con.execute("SELECT source FROM lca_quarters")}
+            return {
+                row[0] for row in con.execute("SELECT source FROM lca_quarters")
+                if isinstance(row[0], str) and row[0].strip()
+            }
     except sqlite3.Error:  # a database from before quarters were tracked
         return set()
+
+
+def _has_employers(db_path) -> bool:
+    """Whether `employers` already holds at least one filing record."""
+    if not Path(db_path).exists():
+        return False
+    try:
+        with closing(sqlite3.connect(db_path)) as con:
+            row = con.execute("SELECT COUNT(*) FROM employers").fetchone()
+            return bool(row and row[0] > 0)
+    except sqlite3.Error:
+        return False
 
 
 def employer_table_due(db_path, pointer_url, headers):
@@ -74,6 +89,8 @@ def employer_table_due(db_path, pointer_url, headers):
     """
     sources = _loaded_sources(db_path)
     if not sources:
+        if _has_employers(db_path):
+            return False, "legacy employer data loaded, so left as it is"
         return True, "no employer data loaded yet"
     built = {s.partition(" ")[2] for s in sources if s.split(" ", 1)[0] == "prebuilt"}
     if len(built) < len(sources):
@@ -81,8 +98,11 @@ def employer_table_due(db_path, pointer_url, headers):
     try:
         r = requests.get(pointer_url, headers=headers, timeout=30)
         r.raise_for_status()
-        published = r.json()["built"]
-    except (requests.RequestException, ValueError, KeyError) as exc:
+        payload = r.json()
+        if not isinstance(payload, dict) or "built" not in payload:
+            raise ValueError("pointer JSON missing 'built'")
+        published = payload["built"]
+    except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
         return False, f"could not check for a newer table ({exc}), so kept the loaded one"
     if built == {published}:
         return False, f"up to date (built {published})"
@@ -111,9 +131,14 @@ def run(profile_path, db_path, code_dir, pointer_url, headers, env, run_step=Non
     env.setdefault("NEW_JOBS_SHEET", f"New Jobs {hours}h")
     results = []
 
-    def step(name, argv):
+    all_alert_keys = {key for _, keys in alert_settings.ALERTS.values() for key in keys}
+
+    def step(name, argv, allowed_secrets=()):
         print(f"\n== {name} ==", flush=True)
-        code = run_step([str(part) for part in argv], env)
+        # Scope alert secrets to the alert script that actually uses them.
+        keep = set(allowed_secrets)
+        step_env = {k: v for k, v in env.items() if k not in all_alert_keys or k in keep}
+        code = run_step([str(part) for part in argv], step_env)
         results.append(Result(name, "done", "") if code == 0 else
                        Result(name, "failed", f"exited with code {code}"))
         return code == 0
@@ -121,9 +146,16 @@ def run(profile_path, db_path, code_dir, pointer_url, headers, env, run_step=Non
     if needs_sponsorship(profile):
         due, why = employer_table_due(db_path, pointer_url, headers)
         if due:
-            # A failed load leaves the database as it was, so the run goes on.
-            step("employer data", [python, code_dir / "sponsorscan.py",
-                                   "load-lca", "--prebuilt", "--replace"])
+            had_data = _has_employers(db_path)
+            ok = step("employer data", [python, code_dir / "sponsorscan.py",
+                                        "load-lca", "--prebuilt", "--replace"])
+            # Continue on a failed refresh only if prior employer data exists;
+            # on an empty database, stop before producing unbacked alerts.
+            if not ok and not had_data and not _has_employers(db_path):
+                results.append(Result(
+                    "alerts", "skipped",
+                    "not sent, since employer data could not be loaded"))
+                return results
         else:
             results.append(Result("employer data", "skipped", why))
 
@@ -137,7 +169,8 @@ def run(profile_path, db_path, code_dir, pointer_url, headers, env, run_step=Non
 
     for name, (state, missing) in alert_settings.alerts(env).items():
         if state == "on":
-            step(name, [python, code_dir / "scripts" / alert_settings.ALERTS[name][0]])
+            script, required_keys = alert_settings.ALERTS[name]
+            step(name, [python, code_dir / "scripts" / script], allowed_secrets=required_keys)
         elif state == "partial":
             results.append(Result(name, "skipped", f"missing {', '.join(missing)}; "
                                   "save it with `python sponsorscan.py secrets`"))

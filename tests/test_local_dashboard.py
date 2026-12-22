@@ -8,10 +8,12 @@ import socket
 import sqlite3
 import struct
 import subprocess
+import threading
 import time
 from contextlib import closing
 from email.message import Message
 from http.server import ThreadingHTTPServer
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -757,6 +759,143 @@ def test_startup_lines_stay_plain_when_piped():
     announce("http://127.0.0.1:8765", "/data/ws", stream=out)
     assert out.getvalue() == ("sponsorscan dashboard: http://127.0.0.1:8765\n"
                               "Local data: /data/ws\nPress Ctrl+C to stop.\n")
+
+
+def test_dashboard_sweeps_orphaned_staging_dbs_on_startup(tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    orphan = ws / "update-deadbeef.sqlite3"
+    orphan_wal = ws / "update-deadbeef.sqlite3-wal"
+    orphan.write_bytes(b"stale")
+    orphan_wal.write_bytes(b"stale")
+    long_ago = time.time() - 3 * local_dashboard.HISTORY_TIMEOUT
+    os.utime(orphan, (long_ago, long_ago))
+    os.utime(orphan_wal, (long_ago, long_ago))
+    app = Dashboard(tmp_path / "jobs.db", ws)
+    try:
+        assert not orphan.exists()
+        assert not orphan_wal.exists()
+    finally:
+        app.close()
+
+
+def test_a_second_dashboard_leaves_the_first_ones_staging_copy(tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    live = ws / "update-live.sqlite3"
+    live.write_bytes(b"in use")
+    Dashboard(tmp_path / "jobs.db", ws).close()
+    assert live.exists()
+
+
+def test_closing_while_history_loads_removes_its_staging_copy(app, monkeypatch):
+    started, stop = threading.Event(), threading.Event()
+
+    def command(_command, database, *args, **kwargs):
+        database.write_bytes(b"partial")
+        Path(f"{database}-journal").write_bytes(b"partial")
+        started.set()
+        stop.wait(10)
+        return 1
+
+    monkeypatch.setattr(app, "_run_command", command)
+    app.start_task("history")
+    assert started.wait(10)
+    assert list(app.workspace.glob("update-*"))
+    worker = app.worker
+    threading.Timer(0.1, stop.set).start()
+    app.close()
+    assert not worker.is_alive()
+    assert not list(app.workspace.glob("update-*"))
+
+
+def test_an_application_removed_during_a_save_stays_removed(app, profile_input, monkeypatch):
+    app.save_profile(profile_input)
+    app.store.save(app.owner, {"job_key": "k", "title": "t", "company": "c", "url": ""}, "saved", "")
+    get = app.store.get
+
+    def get_then_remove(owner, key):
+        row = get(owner, key)
+        app.store.delete(owner, key)
+        return row
+
+    monkeypatch.setattr(app.store, "get", get_then_remove)
+    with pytest.raises(ValueError, match="already removed"):
+        app.save_application({"job_key": "k", "status": "applied"})
+    assert app.store.list(app.owner) == []
+
+
+def test_saving_a_profile_does_not_wait_for_a_report_or_reuse_it(app, profile_input, monkeypatch):
+    import sponsor_daily_report
+
+    app.save_profile(profile_input)
+    app.db_path.write_bytes(b"")
+    building, finish, names = threading.Event(), threading.Event(), []
+
+    def generate(profile, db_path):
+        names.append(profile["name"])
+        if len(names) == 1:
+            building.set()
+            assert finish.wait(10)
+        return {"matches": [], "name": profile["name"]}
+
+    monkeypatch.setattr(sponsor_daily_report, "generate_report", generate)
+    monkeypatch.setattr(app, "data_status", lambda: {"jobs": 1})
+    monkeypatch.setattr(local_dashboard, "add_filing_history", lambda *a: None)
+    monkeypatch.setattr(local_dashboard, "add_fit_breakdown", lambda *a: None)
+    reader = threading.Thread(target=app.report, daemon=True)
+    reader.start()
+    assert building.wait(10)
+    saver = threading.Thread(target=app.save_profile, args=(dict(profile_input, name="New Name"),), daemon=True)
+    saver.start()
+    saver.join(5)
+    blocked = saver.is_alive()
+    finish.set()
+    reader.join(10)
+    saver.join(10)
+    assert not blocked
+    assert app.report()["name"] == "New Name"
+
+
+def test_reverting_application_to_saved_clears_applied_at(tmp_path):
+    store = ApplicationStore(tmp_path / "apps.sqlite3")
+    job = {"job_key": "k1", "title": "SWE", "company": "Acme", "url": "https://example.com/1"}
+    store.save("me", job, "applied", "")
+    assert store.get("me", "k1")["applied_at"] is not None
+    store.save("me", job, "saved", "")
+    assert store.get("me", "k1")["applied_at"] is None
+
+
+def test_fetch_public_blocks_non_standard_ports_and_dns_rebound_peer(monkeypatch):
+    import time
+
+    import requests
+    from local_dashboard import fetch_public
+
+    monkeypatch.setattr("local_dashboard._public_host", lambda host: True)
+    assert fetch_public("http://example.com:8080/icon.png", 1024, time.monotonic() + 5)[0] is None
+
+    class FakeSock:
+        def getpeername(self):
+            return ("127.0.0.1", 80)
+
+    class FakeResp:
+        status_code = 200
+        is_redirect = False
+        headers = {}
+        raw = type("R", (), {"_connection": type("C", (), {"sock": FakeSock()})()})()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def iter_content(self, _n):
+            yield b"secret-localhost-body"
+
+    monkeypatch.setattr(requests, "get", lambda *a, **kw: FakeResp())
+    assert fetch_public("http://rebind.example/icon.png", 1024, time.monotonic() + 5)[0] is None
 
 
 # -------------------------------------------- fetch_public SSRF & limit guards

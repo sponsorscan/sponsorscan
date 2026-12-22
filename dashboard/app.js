@@ -82,7 +82,12 @@ async function api(path, data) {
     $('#connection').classList.remove('connected');
     throw new Error('The local server is not responding. Start python sponsorscan.py dashboard again, then reload this page.');
   }
-  const result = await response.json();
+  let result;
+  try {
+    result = await response.json();
+  } catch {
+    result = {error: response.statusText || 'The local server returned an unexpected response.'};
+  }
   if (!response.ok) throw new Error(result.error || 'The request failed. Please refresh and try again.');
   return result;
 }
@@ -117,16 +122,25 @@ function showView() {
   fitSky();
 }
 
+function parseDate(value) {
+  if (!value) return null;
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+  const text = String(value).trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  const date = match ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])) : new Date(text);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
 function dateLabel(value) {
   if (!value) return 'Date unavailable';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleDateString(undefined, {month: 'short', day: 'numeric', year: 'numeric'});
+  const date = parseDate(value);
+  return !date ? String(value) : date.toLocaleDateString(undefined, {month: 'short', day: 'numeric', year: 'numeric'});
 }
 
 function shortDate(value) {
   if (!value) return 'No date';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return String(value);
+  const date = parseDate(value);
+  if (!date) return String(value);
   const options = {month: 'short', day: 'numeric'};
   if (date.getFullYear() !== new Date().getFullYear()) options.year = 'numeric';
   return date.toLocaleDateString(undefined, options);
@@ -155,12 +169,19 @@ function emptyState(title, message) {
   return empty;
 }
 
-function postedTime(job) { return Date.parse(job.posted) || 0; }
+function postedTime(job) {
+  const date = parseDate(job.posted);
+  return date ? date.getTime() : 0;
+}
 
 // Fit sorts by the profile fit shown in each row, not the hidden combined score.
 const matchSorters = {
   recent: (a, b) => postedTime(b) - postedTime(a),
-  oldest: (a, b) => postedTime(a) - postedTime(b),
+  oldest: (a, b) => {
+    const ta = postedTime(a) || Number.MAX_SAFE_INTEGER;
+    const tb = postedTime(b) || Number.MAX_SAFE_INTEGER;
+    return ta - tb;
+  },
   fit: (a, b) => (b.resume_fit_score || 0) - (a.resume_fit_score || 0),
   'fit-low': (a, b) => (a.resume_fit_score || 0) - (b.resume_fit_score || 0),
   filings: (a, b) => (b.lca_certified || 0) - (a.lca_certified || 0),
@@ -262,8 +283,8 @@ function filingBars(series) {
 // posting asks for, and which of your skills it mentions.
 function jobTags(job) {
   const tags = node('div', 'job-tags');
-  const posted = new Date(job.posted);
-  if (!Number.isNaN(posted.getTime()) && Date.now() - posted.getTime() < 2 * 86400000) tags.append(node('span', 'tag new', 'New'));
+  const posted = parseDate(job.posted);
+  if (posted && Date.now() - posted.getTime() < 2 * 86400000) tags.append(node('span', 'tag new', 'New'));
   const years = job.experience_years_detected;
   if (years !== '' && years !== null && years !== undefined && Number.isFinite(Number(years))) {
     tags.append(node('span', 'tag', Number(years) === 0 ? 'No experience required' : `${years} yr${Number(years) === 1 ? '' : 's'} required`));
@@ -314,16 +335,17 @@ async function removeRecord(record) {
 function armRemove(button, label, getRecord, confirmText = 'Confirm') {
   let timer = null;
   const original = label.textContent;
-  const reset = () => { button.classList.remove('confirming'); label.textContent = original; };
+  const reset = () => { clearTimeout(timer); timer = null; button.classList.remove('confirming'); label.textContent = original; };
   button.addEventListener('click', () => {
     if (!button.classList.contains('confirming')) {
       button.classList.add('confirming'); label.textContent = confirmText;
       clearTimeout(timer); timer = setTimeout(reset, 4000);
       return;
     }
-    clearTimeout(timer); reset();
+    reset();
     busy(button, () => removeRecord(getRecord()));
   });
+  return reset;
 }
 
 function matchRow(job) {
@@ -658,6 +680,7 @@ function renderFit(job) {
 }
 
 function showJob(job) {
+  resetDetailRemove?.();
   lastFocus = document.activeElement;
   selectedJob = job;
   // A saved record is a snapshot; the current feed has fresher filing evidence.
@@ -710,7 +733,7 @@ function fillProfile(step = 0) {
     form.elements.report_hours.append(option);
   }
   form.elements.report_hours.value = hours;
-  for (const key of ['email_enabled', 'google_sheets_enabled']) form.elements[key].checked = profile?.notifications[key] || false;
+  for (const key of ['email_enabled', 'google_sheets_enabled']) form.elements[key].checked = profile?.notifications?.[key] || false;
   chosenRoles = new Set(profile?.target_roles || []);
   chosenSkills = new Map(Object.entries(profile?.skills || {}));
   $('#role-suggestions').replaceChildren(...boot.roles.map(value => { const option = node('option'); option.value = value; return option; }));
@@ -901,7 +924,7 @@ function renderSetupComplete() {
   $('#finish-history-row').hidden = !needsHistory;
   $('#finish-history-status').textContent = boot.data.employers ? `${boot.data.employers.toLocaleString()} employers stored locally.` : 'Download the prebuilt employer table to include filing history in your rankings.';
   $('#finish-jobs-status').textContent = boot.data.jobs ? `${boot.data.jobs.toLocaleString()} jobs stored locally. Your matches are ready to browse.${boot.data.failed_boards ? ` ${boot.data.failed_boards} boards failed, so results may be incomplete.` : ''}` : 'Fetch roles from the job boards in your company list.';
-  $('#finish-extras-row').hidden = !boot.profile.notifications.email_enabled && !boot.profile.notifications.google_sheets_enabled;
+  $('#finish-extras-row').hidden = !boot.profile?.notifications?.email_enabled && !boot.profile?.notifications?.google_sheets_enabled;
   $('#finish-history').textContent = boot.data.employers ? 'Update history' : 'Load history';
   $('#finish-fetch').textContent = boot.data.jobs ? 'Update jobs' : 'Fetch jobs';
 }
@@ -967,10 +990,14 @@ function sectionCard(section, open) {
     const content = node('div', 'step-content');
     content.append(node('h3', '', step.title));
     if (step.link) {
-      const link = node('a', 'step-link', new URL(step.link).host + new URL(step.link).pathname.replace(/\/$/, ''));
-      link.href = step.link; link.target = '_blank'; link.rel = 'noopener noreferrer';
-      link.append(icon('external'));
-      content.append(link);
+      const safe = linkURL(step.link);
+      if (safe) {
+        const parsed = new URL(safe);
+        const link = node('a', 'step-link', parsed.host + parsed.pathname.replace(/\/$/, ''));
+        link.href = safe; link.target = '_blank'; link.rel = 'noopener noreferrer';
+        link.append(icon('external'));
+        content.append(link);
+      }
     }
     if (step.notes?.length) {
       const notes = node('ul', 'step-notes');
@@ -1075,13 +1102,23 @@ function showTask(task) {
   $('#load-history').disabled = task.running;
   $('#finish-history').disabled = task.running;
   $('#finish-fetch').disabled = task.running;
+  document.querySelectorAll('#warnings button').forEach(btn => { btn.disabled = task.running; });
 }
 
-async function reload(fillForm = false) {
-  boot = await api('/api/bootstrap'); token = boot.token;
-  renderAccount();
+function showConnected() {
   $('#connection').textContent = 'Connected locally';
   $('#connection').classList.add('connected');
+}
+
+let reloadSeq = 0;
+
+async function reload(fillForm = false) {
+  const seq = ++reloadSeq;
+  const freshBoot = await api('/api/bootstrap');
+  if (seq !== reloadSeq) return;
+  boot = freshBoot; token = boot.token;
+  renderAccount();
+  showConnected();
   if (fillForm) fillProfile();
   const data = boot.data;
   const summary = [data.jobs ? `${plural(data.jobs, 'job', 'jobs')} from ${plural(data.companies || 0, 'company', 'companies')}, fetched ${fetchedLabel(data.last_fetched)}.` : 'No jobs fetched yet.'];
@@ -1091,6 +1128,7 @@ async function reload(fillForm = false) {
   $('#load-history').textContent = data.employers ? 'Update filing history' : 'Load filing history';
   showTask(boot.task);
   const [freshReport, records] = await Promise.all([api('/api/jobs'), api('/api/applications')]);
+  if (seq !== reloadSeq) return;
   report = freshReport; applications = records.applications;
   setupGuide = null; // a saved profile can change the file names in the steps
   const warnings = [...boot.warnings, ...(report.metadata.warnings || [])];
@@ -1108,11 +1146,14 @@ async function reload(fillForm = false) {
   if (boot.task.running && !pollTimer) pollTimer = setTimeout(pollTask, 2000);
 }
 
+let pollFailures = 0;
+
 async function pollTask() {
   pollTimer = null;
   try {
     const task = await api('/api/task'); showTask(task);
     if (task.running) {
+      if (pollFailures) { notice(''); showConnected(); pollFailures = 0; }
       // Matches appear as soon as the quick boards are done, then at most once a
       // minute while Workday loads, since ranking thousands of jobs takes seconds.
       if (task.ready > readyShown && (!readyShown || Date.now() - readyAt > 60000)) {
@@ -1125,7 +1166,12 @@ async function pollTask() {
       await reload();
       if (!task.error && task.message) success(task.message);
     }
-  } catch (error) { notice(error.message); }
+    pollFailures = 0; // only once the refresh worked too, or a failing one would retry forever
+  } catch (error) {
+    pollFailures += 1;
+    notice(error.message);
+    if (pollFailures < 10 && !pollTimer) pollTimer = setTimeout(pollTask, 5000);
+  }
 }
 
 // One card for everything that makes the current results less complete.
@@ -1155,6 +1201,7 @@ function renderWarnings(messages, data) {
    fires the select's own input and change events. The list is a popover so it
    floats above dialogs instead of being clipped by them. */
 function enhanceSelect(select) {
+  if (!('showPopover' in HTMLElement.prototype)) return null;
   const labelText = document.getElementById(select.getAttribute('aria-labelledby'))?.textContent || '';
   const wrap = node('div', 'menu');
   const button = node('button', 'menu-button'); button.type = 'button';
@@ -1251,7 +1298,7 @@ function enhanceSelect(select) {
 async function updateSources(action) {
   notice('');
   const task = await api('/api/update', {action}); showTask(task);
-  readyShown = 0;
+  readyShown = 0; pollFailures = 0;
   if (!pollTimer) pollTimer = setTimeout(pollTask, 2000);
 }
 
@@ -1369,6 +1416,9 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('blur', () => { if (pendingApply) pendingApply.left = true; });
 window.addEventListener('focus', askApplied);
 $('#apply-no').addEventListener('click', () => { $('#apply-prompt').hidden = true; promptJob = null; });
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !$('#apply-prompt').hidden) { $('#apply-prompt').hidden = true; promptJob = null; }
+});
 $('#apply-yes').addEventListener('click', event => busy(event.currentTarget, async () => {
   const job = promptJob;
   const record = applications.find(item => item.job_key === job.job_key);
@@ -1381,7 +1431,8 @@ $('#open-posting').addEventListener('click', () => {
   // The prompt cannot show over an open dialog, and the posting is the next step anyway.
   rememberApply(selectedJob); $('#job-dialog').close();
 });
-armRemove($('#remove-application'), $('#remove-application'), () => applications.find(item => item.job_key === selectedJob?.job_key) || selectedJob, 'Click again to remove');
+const resetDetailRemove = armRemove($('#remove-application'), $('#remove-application'), () => applications.find(item => item.job_key === selectedJob?.job_key) || selectedJob, 'Click again to remove');
+$('#job-dialog').addEventListener('close', () => resetDetailRemove());
 window.addEventListener('hashchange', showView);
 $('#refresh').addEventListener('click', event => busy(event.currentTarget, async () => { notice(''); await reload(); }));
 $('#fetch-jobs').addEventListener('click', () => updateSources('fetch').catch(error => notice(error.message)));
@@ -1428,7 +1479,13 @@ $('#application-form').addEventListener('submit', event => {
   event.preventDefault();
   busy(event.currentTarget.querySelector('button[type=submit]'), async () => {
     await api('/api/application', {job_key: selectedJob.job_key, status: $('#detail-status').value, notes: $('#detail-notes').value});
-    await loadApplications(); $('#detail-save-status').textContent = 'Saved on this computer.';
+    await loadApplications();
+    const updated = applications.find(item => item.job_key === selectedJob.job_key);
+    if (updated) {
+      selectedJob = updated;
+      $('#remove-application').hidden = false;
+    }
+    $('#detail-save-status').textContent = 'Saved on this computer.';
   }, $('#detail-save-status'));
 });
 $('#manual-form').addEventListener('submit', event => {
