@@ -186,7 +186,10 @@ def safe_link(url: str) -> str:
     url = (url or "").strip()
     if not url or len(url) > MAX_URL_LENGTH or any(ch.isspace() or ord(ch) < 32 for ch in url):
         return ""
-    parsed = urlsplit(url)
+    try:
+        parsed = urlsplit(url)
+    except ValueError:  # such as an unclosed "[" in the host
+        return ""
     return url if parsed.scheme in ("http", "https") and parsed.hostname else ""
 
 

@@ -143,6 +143,15 @@ def test_unsafe_url_schemes_are_stripped_from_email_bodies():
     assert 'href="https://jobs.example/1"' in page
 
 
+def test_one_malformed_url_does_not_stop_the_email():
+    rows = [{"company": "Bad", "title": "Broken link", "url": "https://[bad/job"}, ROW]
+    text = email.build_plain_text(rows, "Me", "48")
+    page = email.build_html(rows, "Me", "48")
+    for body in (text, page):
+        assert "Broken link" in body and "Stripe" in body
+        assert "[bad" not in body
+
+
 def test_custom_smtp_host_and_port_587_uses_starttls_and_skips_gmail_password_rule(monkeypatch):
     monkeypatch.setenv("GMAIL_ADDRESS", "bot@example.org")
     monkeypatch.setenv("GMAIL_APP_PASSWORD", "non-gmail-p@ss-123!")

@@ -118,6 +118,14 @@ def test_safe_link_rejects_malformed_and_oversized_urls():
     assert telegram.safe_link("https://jobs.example/ok") == "https://jobs.example/ok"
 
 
+def test_one_malformed_url_does_not_stop_the_alert():
+    rows = [{"company": "Bad", "title": "Broken link", "url": "https://[bad/job"},
+            {"company": "Good", "title": "SWE", "url": "https://jobs.example/1"}]
+    message = "\n".join(telegram.build_messages(rows, "Me", "48", []))
+    assert "<b>Broken link</b>" in message and "[bad" not in message
+    assert 'href="https://jobs.example/1"' in message
+
+
 def test_single_huge_job_block_stays_under_telegram_limit():
     rows = [{
         "company": "A" * 500,
