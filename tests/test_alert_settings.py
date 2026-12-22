@@ -170,6 +170,15 @@ def test_quoted_paths_are_unquoted_on_load_and_ask(tmp_path):
     assert values["GOOGLE_SERVICE_ACCOUNT_JSON"] == r"C:\keys\sa.json"
 
 
+def test_an_account_name_python_cannot_decode_still_gives_the_sid(monkeypatch):
+    # "\x81" is "ü" in the console's code page, and invalid in UTF-8 and cp1252.
+    run = subprocess.run
+    script = r"""import sys; sys.stdout.buffer.write(b'"PC\\J\x81rgen","S-1-5-21-7"')"""
+    monkeypatch.setattr(alert_settings.subprocess, "run",
+                        lambda _cmd, **kw: run([sys.executable, "-c", script], **kw))
+    assert alert_settings._windows_owner_principal() == "*S-1-5-21-7"
+
+
 def test_windows_system_exe_resolves_inside_system32(monkeypatch):
     monkeypatch.setenv("SystemRoot", r"C:\Windows")
     resolved = alert_settings._windows_system_exe("icacls.exe")

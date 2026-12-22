@@ -155,10 +155,12 @@ def _windows_system_exe(name: str) -> str:
 
 def _windows_owner_principal() -> str:
     """Current user's SID (*S-1-...) when available, else DOMAIN\\USER."""
+    # These tools print names in the console's code page, which Python may not be
+    # able to decode. Only the ASCII SID is needed, so other bytes are replaced.
     try:
         res = subprocess.run(
             [_windows_system_exe("whoami.exe"), "/user", "/fo", "csv", "/nh"],
-            capture_output=True, text=True, timeout=10,
+            capture_output=True, text=True, errors="replace", timeout=10,
         )
         if res.returncode == 0 and res.stdout.strip():
             # Output is `"DOMAIN\user","S-1-5-21-..."`
@@ -166,7 +168,7 @@ def _windows_owner_principal() -> str:
             if len(parts) >= 2 and parts[-1].startswith("S-1-"):
                 return f"*{parts[-1]}"
     except (OSError, subprocess.SubprocessError):
-        pass
+        pass  # fall back to the account name below
     user = os.environ.get("USERNAME") or getpass.getuser()
     domain = os.environ.get("USERDOMAIN")
     return f"{domain}\\{user}" if domain else user
@@ -177,7 +179,7 @@ def _owner_only(path):
     who = _windows_owner_principal()
     result = subprocess.run(
         [_windows_system_exe("icacls.exe"), str(path), "/inheritance:r", "/grant:r", f"{who}:F"],
-        capture_output=True, text=True,
+        capture_output=True, text=True, errors="replace",
     )
     if result.returncode != 0:
         raise OSError(f"Could not make {path} readable by {who} only: "
