@@ -166,8 +166,9 @@ python sponsorscan.py discover
 
 This is what keeps the tool from being a hand-typed watchlist. It reads the
 employers you just loaded, keeps the ones nationwide that filed for tech and
-data roles, guesses job-board slugs from their legal names, probes all three
-supported providers, and writes every confirmed board into `companies.yaml`.
+data roles, guesses job-board slugs from their legal names, probes Greenhouse,
+Lever, and Ashby (plus Workday when `--workday` is set), and writes every
+confirmed board into `companies.yaml`.
 
 The first run can take a while because it may perform thousands of HTTP probes.
 Results are cached in the database as they land, so `Ctrl+C` is safe and a later
@@ -208,11 +209,17 @@ python sponsorscan.py fetch-jobs --replace
 This reads the boards listed in `companies.yaml`, fetches current postings, and
 stores them in `sponsorscan.db`.
 
-Use `--replace` when you want the jobs table to represent the latest full fetch.
+Use `--replace` when you want the jobs table to represent the latest fetch. Each
+employer's stored postings are replaced once its boards answer. A board that
+fails keeps its earlier postings, and stopping a fetch part way loses nothing
+already stored. Employers you removed from `companies.yaml` are dropped. With
+`--providers` or `--skip-providers`, only the fetched providers' postings change.
 Run the same command again whenever you want refreshed postings.
 
 | Flag | Effect |
 |---|---|
+| `--companies path.yaml` | Read boards from a file other than `companies.yaml` |
+| `--delay 0.4` | Seconds to wait between boards (default 0.4) |
 | `--providers workday` | Fetch only the named providers, comma-separated |
 | `--skip-providers workday` | Fetch every provider but these. GitHub's servers are refused by Workday, so a scheduled run there skips it and a home computer fetches it |
 
@@ -231,8 +238,12 @@ companies:
 Workday's job list has no descriptions, and the report needs them to check for
 citizenship, degree and experience requirements. So `fetch-jobs` reads the whole
 list but opens only postings from the last two days, one request each. Large
-employers list thousands of jobs, so a Workday fetch takes minutes rather than
-seconds.
+employers list thousands of jobs, and Workday often asks for slower requests, so
+the default list's Workday boards can take from half an hour to a few hours. A
+board that takes over 10 minutes is recorded as failed, and the fetch moves on.
+To get everything else first, run `fetch-jobs --replace --skip-providers workday`
+and then `fetch-jobs --replace --providers workday`; the dashboard does this for
+you.
 
 | Flag | Effect |
 |---|---|
@@ -253,6 +264,7 @@ The report defaults to locations anywhere in the United States. Pass
 | `--any-location` | Keep postings that miss the location filter instead of dropping them |
 | `--sponsors-only` | Drop employers with no certified LCAs on record |
 | `--include-senior` | Stop filtering Senior, Staff, Principal, and Director titles. Titles that also say intern, new grad, early career, entry level or apprentice are kept either way |
+| `--fuzzy-cutoff 90` | Employer name matching threshold; `0` requires an exact match (default 90) |
 | `--top 40` | Control how many rows print in the terminal; the CSV still contains every match |
 
 The generated CSV is written in the current folder. It can be opened directly in
@@ -459,6 +471,10 @@ reports for more than one person.
 | `--hours 72` | Widen or narrow the posting window |
 | `--min-score 110` | Raise the combined-score floor |
 | `--fuzzy-cutoff 95` | Tighten employer name matching; `0` requires an exact match |
+| `--out matches.csv` | Path for the all-matches CSV (overrides the profile's `output_files.all_matches`) |
+| `--new-out new_jobs.csv` | Path for the new-jobs CSV (overrides the profile's `output_files.new_matches`) |
+| `--state .sponsorscan_state.json` | Path for the seen-jobs state file (overrides the profile's `output_files.state`) |
+| `--top 25` | Number of rows to print in the terminal (default 50) |
 | `--include-non-us` | Keep postings outside the United States |
 | `--include-unknown-posted` | Keep postings whose ATS supplies no usable date |
 | `--reset-state` | Treat every current match as new |
@@ -506,10 +522,13 @@ scoring.
 
 ### OPT and STEM OPT
 
-An OPT-oriented configuration should normally continue to consider jobs that
-say they do not provide future visa sponsorship, because the candidate may
-already have temporary employment authorization. It should still reject jobs
-that explicitly:
+By default (`"reject_no_future_sponsorship": true`), an OPT or STEM OPT profile
+rejects postings that refuse visa sponsorship "now or in the future", because
+OPT is temporary and those roles cannot transition to H-1B. Set
+`"reject_no_future_sponsorship": false` if you want to keep roles that are only
+available for the length of your OPT. Generic "no visa sponsorship" wording is
+still distinguished from explicit OPT exclusions; in all cases, an OPT profile
+rejects jobs that explicitly:
 
 - exclude OPT, STEM OPT, or CPT candidates;
 - require permanent or unrestricted work authorization;
@@ -656,10 +675,10 @@ The complete process can run on a schedule through GitHub Actions:
 1. Check out the repository.
 2. Install Python dependencies.
 3. Restore or build `sponsorscan.db`.
-4. Fetch current postings.
+4. Fetch current postings (skipping Workday, which blocks GitHub's runners).
 5. Generate the personalized report.
-6. Update Google Sheets.
-7. Send an email when new matches exist.
+6. Update Google Sheets (when configured).
+7. Send email and/or Telegram alerts when new matches exist (when configured).
 8. Upload the CSV files as workflow artifacts.
 9. Commit the updated state file when it changes.
 
@@ -672,9 +691,16 @@ configuration. Copy it to `.github/workflows/`, then fill in the profile path,
 the output filenames, and the steps you actually want:
 
 ```powershell
-mkdir .github\workflows
-copy workflows\sponsorscan.example.yml .github\workflows\sponsorscan.yml
+New-Item -ItemType Directory -Force .github\workflows | Out-Null
+Copy-Item workflows\sponsorscan.example.yml .github\workflows\sponsorscan.yml
 ```
+
+`.gitignore` excludes `profiles/*.json` so personal profiles are not pushed by
+accident. Because the GitHub Actions runner needs your profile file, use a
+**private** repository (a fork of a public repository cannot be made private;
+create a new private repository and push to it instead) and force-add your
+profile with `git add -f profiles/<id>.json`. Do not force-add a personal
+profile to a public repository.
 
 Store credentials under:
 
@@ -809,10 +835,10 @@ from GitHub Actions do not use any of this; they keep working as described in
 
 ## Caveats, read these
 
-**The network code was originally written in a sandbox where dol.gov and the ATS
-endpoints were unavailable.** The parsing, matching, filtering, and ranking logic
-is covered by `selftest.py`. If a provider changes its JSON structure, the
-corresponding `fetch_*` function is the first place to inspect.
+**ATS providers can change their APIs.** `selftest.py` and `pytest` verify the
+parsing, matching, filtering, and ranking logic offline. If a live board stops
+returning jobs or changes its JSON structure, the corresponding `fetch_*`
+function in `sponsorscan.py` is the first place to inspect.
 
 **An LCA filing is not a job offer or a guarantee.** It means the employer filed
 for someone at some point in the disclosure period. It is evidence of prior

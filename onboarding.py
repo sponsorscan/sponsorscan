@@ -408,7 +408,9 @@ def run_checks(db_path, companies_path, profile_path, env, today) -> list[CheckR
 
     if db_result.status == "OK":
         try:
-            con = sqlite3.connect(f"{Path(db_path).resolve().as_uri()}?mode=ro", uri=True)
+            # Not read-only: after a fetch is killed mid-write, SQLite must be able
+            # to roll the write back before anything can be read.
+            con = sqlite3.connect(f"{Path(db_path).resolve().as_uri()}?mode=rw", uri=True)
             try:
                 con.execute("PRAGMA schema_version").fetchone()
                 results.append(check_lca_loaded(con, profile))
@@ -417,7 +419,7 @@ def run_checks(db_path, companies_path, profile_path, env, today) -> list[CheckR
             finally:
                 con.close()
         except sqlite3.Error as exc:
-            results[-1] = CheckResult(
+            results[results.index(db_result)] = CheckResult(
                 "Database", "FAIL",
                 f"{Path(db_path).name} is not a readable SQLite database ({exc})",
                 "python sponsorscan.py load-lca --prebuilt --replace",

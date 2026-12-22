@@ -7,12 +7,18 @@ import os
 import socket
 import sqlite3
 import struct
+import subprocess
+import threading
+import time
+from contextlib import closing
 from email.message import Message
 from http.server import ThreadingHTTPServer
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+import local_dashboard
 from local_dashboard import (ApplicationStore, Dashboard, DashboardHandler, _public_host,
                              DashboardServer, icon_candidates, image_kind, safe_url)
 from onboarding import build_profile, save_profile
@@ -291,6 +297,16 @@ def test_sky_backgrounds_are_served_as_images(app):
         assert b"image/jpeg" in headers and body[:3] == b"\xff\xd8\xff"
 
 
+def test_page_scripts_are_served_as_javascript(app):
+    status, _, page = request(app, "/")
+    assert status == 200
+    for script in ("/theme.js", "/app.js", "/glass.js"):
+        assert f'src="{script}"'.encode() in page
+        status, headers, _ = request(app, script)
+        assert status == 200
+        assert b"text/javascript" in headers
+
+
 def test_api_access_and_private_file_boundary(app):
     status, headers, body = request(app, "/api/bootstrap")
     assert status == 200
@@ -327,24 +343,173 @@ def make_feed(path, successful=1, failed=0, title="Old job"):
             con.execute("INSERT INTO fetch_failures VALUES (?)", (str(i),))
 
 
-def test_failed_update_preserves_previous_feed(app, tmp_path):
+def test_empty_history_update_preserves_previous_data(app, tmp_path):
     make_feed(app.db_path)
     staging = tmp_path / "stage.db"
-    make_feed(staging, successful=0, failed=2, title=None)
+    make_feed(staging)
     before = app.db_path.read_bytes()
-    with pytest.raises(RuntimeError, match="previous feed"):
-        app.publish_update(staging, "fetch", app.database_signature())
+    with pytest.raises(RuntimeError, match="previous data was kept"):
+        app.publish_update(staging, app.database_signature())
     assert app.db_path.read_bytes() == before
 
 
-def test_partial_update_is_reported_and_success_is_published(app, tmp_path):
-    make_feed(app.db_path)
-    staging = tmp_path / "stage.db"
-    make_feed(staging, successful=1, failed=1, title="New job")
-    message = app.publish_update(staging, "fetch", app.database_signature())
-    assert "1 job board did not respond" in message
-    with sqlite3.connect(app.db_path) as con:
-        assert con.execute("SELECT title FROM jobs").fetchone()[0] == "New job"
+# ------------------------------------------------------------- fetching jobs
+#
+# These run the real fetch-jobs command in its own process, on fake boards that
+# WORKDAY steers: "ok", "refused", or "wait" for a file named `go`.
+
+FAKE_CLI = """
+import os, sys, time
+from pathlib import Path
+sys.path.insert(0, {root!r})
+import requests
+import sponsorscan as ss
+
+HERE = Path(__file__).parent
+
+def board(provider):
+    def fetch(slug, max_age_days=None):
+        mode = os.environ["WORKDAY"] if provider == "workday" else os.environ["OTHERS"]
+        if mode == "refused":
+            raise requests.ConnectionError("refused")
+        if mode == "crash":
+            os._exit(3)
+        if mode == "wait" and slug == "slow":
+            for _ in range(600):
+                if (HERE / "go").exists():
+                    break
+                time.sleep(0.05)
+        return [{{"job_key": f"{{provider}}:{{slug}}:1", "source": provider, "title": "Engineer",
+                  "location": "Austin, TX", "url": "https://example.com", "posted": "2026-12-01",
+                  "description": "Python."}}]
+    return fetch
+
+ss.FETCHERS = {{name: board(name) for name in ss.FETCHERS}}
+ss.main()
+"""
+
+
+@pytest.fixture
+def fetching(tmp_path, monkeypatch):
+    """A dashboard whose Fetch jobs runs FAKE_CLI."""
+    cli = tmp_path / "cli"
+    cli.mkdir()
+    (cli / "sponsorscan.py").write_text(FAKE_CLI.format(root=str(local_dashboard.ROOT)),
+                                        encoding="utf-8")
+    companies = tmp_path / "companies.yaml"
+    companies.write_text("companies:\n  greenhouse:\n    - {slug: acme, name: Acme}\n"
+                         "  workday:\n    - {slug: fast, name: Fast}\n"
+                         "    - {slug: slow, name: Slow}\n"
+                         "  amazon:\n    - {slug: all, name: Amazon}\n", encoding="utf-8")
+    monkeypatch.setattr(local_dashboard, "ROOT", cli)
+    monkeypatch.setenv("WORKDAY", "ok")
+    monkeypatch.setenv("OTHERS", "ok")
+    app = Dashboard(tmp_path / "data" / "jobs.db", tmp_path / "workspace", companies=companies)
+    app.go = cli / "go"
+    yield app
+    app.go.touch()
+    app.close()
+
+
+def wait_until(check, seconds=30):
+    deadline = time.monotonic() + seconds
+    while not check():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.05)
+
+
+def fetch(app):
+    app.start_task("fetch")
+    wait_until(lambda: not app.task["running"])
+    return app.task
+
+
+def companies_in(app):
+    with closing(sqlite3.connect(app.db_path)) as con:
+        return {row[0] for row in con.execute("SELECT company FROM jobs")}
+
+
+def test_other_boards_show_while_workday_is_still_loading(fetching, monkeypatch):
+    monkeypatch.setenv("WORKDAY", "wait")
+    fetching.start_task("fetch")
+    wait_until(lambda: "1 of 2 employers" in fetching.task_status()["message"])
+    status = fetching.task_status()
+    assert status["running"] and status["ready"] == 2
+    # Amazon is listed after Workday, and the finished Workday employer is saved too.
+    assert companies_in(fetching) == {"Acme", "Amazon", "Fast"}
+    fetching.go.touch()
+    wait_until(lambda: not fetching.task["running"])
+    assert fetching.task == {"running": False, "error": False,
+                             "message": "Update complete. Your matches are ready to refresh."}
+    assert companies_in(fetching) == {"Acme", "Amazon", "Fast", "Slow"}
+
+
+def test_closing_during_workday_keeps_everything_collected(fetching, monkeypatch):
+    monkeypatch.setenv("WORKDAY", "wait")
+    fetching.start_task("fetch")
+    wait_until(lambda: "1 of 2 employers" in fetching.task_status()["message"])
+    fetching.close()
+    wait_until(lambda: not fetching.task["running"])
+    assert companies_in(fetching) == {"Acme", "Amazon", "Fast"}
+
+
+def test_a_refusing_workday_removes_nothing(fetching, monkeypatch):
+    fetch(fetching)
+    monkeypatch.setenv("WORKDAY", "refused")
+    task = fetch(fetching)
+    assert not task["error"] and "2 job boards did not respond" in task["message"]
+    assert companies_in(fetching) == {"Acme", "Amazon", "Fast", "Slow"}
+
+
+def test_a_fetch_where_every_board_fails_keeps_the_previous_jobs(fetching, monkeypatch):
+    fetch(fetching)
+    monkeypatch.setenv("WORKDAY", "refused")
+    monkeypatch.setenv("OTHERS", "refused")
+    task = fetch(fetching)
+    assert task["error"] and "No job board could be read" in task["message"]
+    assert companies_in(fetching) == {"Acme", "Amazon", "Fast", "Slow"}
+
+
+def test_a_time_limit_still_lets_workday_load(fetching, monkeypatch):
+    run = fetching._run_command
+
+    def too_slow_after_the_boards(command, database, timeout=None, append=False):
+        run(command, database, append=append)
+        if timeout:
+            raise subprocess.TimeoutExpired(command, timeout)
+        return 0
+
+    monkeypatch.setattr(fetching, "_run_command", too_slow_after_the_boards)
+    task = fetch(fetching)
+    assert task["error"] and "within 30 minutes" in task["message"]
+    assert "Command" not in task["message"], "the raw exception must not reach the page"
+    assert companies_in(fetching) == {"Acme", "Amazon", "Fast", "Slow"}
+
+
+def test_a_command_past_its_time_limit_is_stopped(fetching, monkeypatch):
+    monkeypatch.setenv("WORKDAY", "wait")
+    fetching.db_path.parent.mkdir(parents=True)
+    with pytest.raises(subprocess.TimeoutExpired):
+        fetching._run_command(["fetch-jobs", "--providers", "workday", "--companies",
+                               str(fetching.companies)], fetching.db_path, timeout=0.2)
+    assert fetching.process.poll() is not None
+
+
+def test_a_crashed_fetch_says_what_was_kept(fetching, monkeypatch):
+    monkeypatch.setenv("WORKDAY", "crash")
+    task = fetch(fetching)
+    assert task["error"] and "already collected were kept" in task["message"]
+    assert companies_in(fetching) == {"Acme", "Amazon"}
+
+
+def test_a_slow_history_load_is_explained(app, monkeypatch):
+    def slow(command, database, timeout=None, append=False):
+        raise subprocess.TimeoutExpired(command, timeout)
+
+    monkeypatch.setattr(app, "_run_command", slow)
+    app._run_task(app._load_history)
+    assert app.task["error"] and "more than 30 minutes" in app.task["message"]
+    assert "Command" not in app.task["message"]
 
 
 def test_failed_boards_are_named_by_company(app):
@@ -402,8 +567,11 @@ def test_concurrent_external_update_is_not_overwritten(app, tmp_path):
     before = app.db_path.read_bytes()
     staging = tmp_path / "stage.db"
     make_feed(staging)
+    with closing(sqlite3.connect(staging)) as con:
+        con.execute("INSERT INTO employers VALUES ('Acme')")
+        con.commit()
     with pytest.raises(RuntimeError, match="changed during"):
-        app.publish_update(staging, "fetch", (-1, -1))
+        app.publish_update(staging, (-1, -1))
     assert app.db_path.read_bytes() == before
 
 
@@ -600,12 +768,93 @@ def test_dashboard_sweeps_orphaned_staging_dbs_on_startup(tmp_path):
     orphan_wal = ws / "update-deadbeef.sqlite3-wal"
     orphan.write_bytes(b"stale")
     orphan_wal.write_bytes(b"stale")
+    long_ago = time.time() - 3 * local_dashboard.HISTORY_TIMEOUT
+    os.utime(orphan, (long_ago, long_ago))
+    os.utime(orphan_wal, (long_ago, long_ago))
     app = Dashboard(tmp_path / "jobs.db", ws)
     try:
         assert not orphan.exists()
         assert not orphan_wal.exists()
     finally:
         app.close()
+
+
+def test_a_second_dashboard_leaves_the_first_ones_staging_copy(tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    live = ws / "update-live.sqlite3"
+    live.write_bytes(b"in use")
+    Dashboard(tmp_path / "jobs.db", ws).close()
+    assert live.exists()
+
+
+def test_closing_while_history_loads_removes_its_staging_copy(app, monkeypatch):
+    started, stop = threading.Event(), threading.Event()
+
+    def command(_command, database, *args, **kwargs):
+        database.write_bytes(b"partial")
+        Path(f"{database}-journal").write_bytes(b"partial")
+        started.set()
+        stop.wait(10)
+        return 1
+
+    monkeypatch.setattr(app, "_run_command", command)
+    app.start_task("history")
+    assert started.wait(10)
+    assert list(app.workspace.glob("update-*"))
+    worker = app.worker
+    threading.Timer(0.1, stop.set).start()
+    app.close()
+    assert not worker.is_alive()
+    assert not list(app.workspace.glob("update-*"))
+
+
+def test_an_application_removed_during_a_save_stays_removed(app, profile_input, monkeypatch):
+    app.save_profile(profile_input)
+    app.store.save(app.owner, {"job_key": "k", "title": "t", "company": "c", "url": ""}, "saved", "")
+    get = app.store.get
+
+    def get_then_remove(owner, key):
+        row = get(owner, key)
+        app.store.delete(owner, key)
+        return row
+
+    monkeypatch.setattr(app.store, "get", get_then_remove)
+    with pytest.raises(ValueError, match="already removed"):
+        app.save_application({"job_key": "k", "status": "applied"})
+    assert app.store.list(app.owner) == []
+
+
+def test_saving_a_profile_does_not_wait_for_a_report_or_reuse_it(app, profile_input, monkeypatch):
+    import sponsor_daily_report
+
+    app.save_profile(profile_input)
+    app.db_path.write_bytes(b"")
+    building, finish, names = threading.Event(), threading.Event(), []
+
+    def generate(profile, db_path):
+        names.append(profile["name"])
+        if len(names) == 1:
+            building.set()
+            assert finish.wait(10)
+        return {"matches": [], "name": profile["name"]}
+
+    monkeypatch.setattr(sponsor_daily_report, "generate_report", generate)
+    monkeypatch.setattr(app, "data_status", lambda: {"jobs": 1})
+    monkeypatch.setattr(local_dashboard, "add_filing_history", lambda *a: None)
+    monkeypatch.setattr(local_dashboard, "add_fit_breakdown", lambda *a: None)
+    reader = threading.Thread(target=app.report, daemon=True)
+    reader.start()
+    assert building.wait(10)
+    saver = threading.Thread(target=app.save_profile, args=(dict(profile_input, name="New Name"),), daemon=True)
+    saver.start()
+    saver.join(5)
+    blocked = saver.is_alive()
+    finish.set()
+    reader.join(10)
+    saver.join(10)
+    assert not blocked
+    assert app.report()["name"] == "New Name"
 
 
 def test_reverting_application_to_saved_clears_applied_at(tmp_path):
@@ -647,3 +896,188 @@ def test_fetch_public_blocks_non_standard_ports_and_dns_rebound_peer(monkeypatch
 
     monkeypatch.setattr(requests, "get", lambda *a, **kw: FakeResp())
     assert fetch_public("http://rebind.example/icon.png", 1024, time.monotonic() + 5)[0] is None
+
+
+# -------------------------------------------- fetch_public SSRF & limit guards
+
+class _FakeStreamResponse:
+    def __init__(self, status_code=200, chunks=(), headers=None):
+        self.status_code = status_code
+        self._chunks = list(chunks)
+        self.headers = headers or {}
+
+    @property
+    def is_redirect(self):
+        return self.status_code in (301, 302, 303, 307, 308) and "Location" in self.headers
+
+    def iter_content(self, chunk_size):
+        yield from self._chunks
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+
+def _fake_addrinfo(mapping):
+    def getaddrinfo(host, port, *args, **kwargs):
+        if host not in mapping:
+            raise socket.gaierror(f"unknown host {host}")
+        return [(socket.AF_INET6 if ":" in ip else socket.AF_INET,
+                 socket.SOCK_STREAM, 6, "", (ip, 0))
+                for ip in mapping[host]]
+    return getaddrinfo
+
+
+@pytest.mark.parametrize("bad_ip", [
+    "127.0.0.1",
+    "10.0.0.1",
+    "169.254.169.254",
+    "::1",
+    "fc00::1",
+    "fe80::1%eth0",
+    "::ffff:127.0.0.1",
+])
+def test_public_host_blocks_private_loopback_and_ipv6_addresses(monkeypatch, bad_ip):
+    monkeypatch.setattr(socket, "getaddrinfo", _fake_addrinfo({"target.test": [bad_ip]}))
+    assert not _public_host("target.test")
+
+
+def test_public_host_requires_every_resolved_address_to_be_public(monkeypatch):
+    monkeypatch.setattr(socket, "getaddrinfo",
+                        _fake_addrinfo({"mixed.test": ["93.184.216.34", "10.0.0.5"]}))
+    assert not _public_host("mixed.test")
+
+
+@pytest.mark.parametrize("location", [
+    "http://internal.test/secret",
+    "http://metadata.test/latest/meta-data/",
+    "file:///etc/passwd",
+])
+def test_fetch_public_blocks_redirect_to_private_or_non_http_target(monkeypatch, location):
+    import time
+    import requests
+    from local_dashboard import fetch_public
+
+    monkeypatch.setattr(socket, "getaddrinfo", _fake_addrinfo({
+        "public.test": ["93.184.216.34"],
+        "internal.test": ["127.0.0.1"],
+        "metadata.test": ["169.254.169.254"],
+    }))
+
+    calls = []
+
+    def fake_get(url, **kwargs):
+        calls.append(url)
+        return _FakeStreamResponse(302, headers={"Location": location})
+
+    monkeypatch.setattr(requests, "get", fake_get)
+    data, final = fetch_public("https://public.test/logo.png", 1024, time.monotonic() + 10)
+    assert data is None
+    assert final == location
+    # Never issued a second HTTP request to the private/non-HTTP redirect hop.
+    assert calls == ["https://public.test/logo.png"]
+
+
+def test_fetch_public_follows_public_redirect_and_caps_redirect_depth(monkeypatch):
+    import time
+    import requests
+    from local_dashboard import fetch_public
+
+    monkeypatch.setattr(socket, "getaddrinfo", _fake_addrinfo({
+        "a.test": ["93.184.216.34"],
+        "b.test": ["93.184.216.35"],
+    }))
+
+    def fake_get(url, **kwargs):
+        if url == "https://a.test/start":
+            return _FakeStreamResponse(302, headers={"Location": "https://b.test/final.png"})
+        return _FakeStreamResponse(200, chunks=[b"hello", b" world"])
+
+    monkeypatch.setattr(requests, "get", fake_get)
+    data, final = fetch_public("https://a.test/start", 1024, time.monotonic() + 10)
+    assert data == b"hello world"
+    assert final == "https://b.test/final.png"
+
+    # Infinite redirect loop stops after the maximum hop count.
+    loop_calls = []
+
+    def loop_get(url, **kwargs):
+        loop_calls.append(url)
+        return _FakeStreamResponse(302, headers={"Location": "https://a.test/loop"})
+
+    monkeypatch.setattr(requests, "get", loop_get)
+    data, _ = fetch_public("https://a.test/loop", 1024, time.monotonic() + 10)
+    assert data is None
+    assert len(loop_calls) == 5
+
+
+def test_fetch_public_enforces_size_limit_and_deadline(monkeypatch):
+    import time
+    import requests
+    from local_dashboard import fetch_public
+
+    monkeypatch.setattr(socket, "getaddrinfo", _fake_addrinfo({"public.test": ["93.184.216.34"]}))
+    monkeypatch.setattr(
+        requests, "get",
+        lambda url, **kwargs: _FakeStreamResponse(200, chunks=[b"a" * 8, b"b" * 8]),
+    )
+
+    # truncate=False refuses bodies over the byte limit.
+    data, _ = fetch_public("https://public.test/big", 10, time.monotonic() + 10, truncate=False)
+    assert data is None
+
+    # truncate=True returns the leading `limit` bytes.
+    data, _ = fetch_public("https://public.test/big", 10, time.monotonic() + 10, truncate=True)
+    assert data == b"aaaaaaaabb"
+
+    # Expired deadline stops before making any network call.
+    called = []
+    monkeypatch.setattr(requests, "get", lambda *a, **k: called.append(a))
+    data, _ = fetch_public("https://public.test/big", 10, time.monotonic() - 1)
+    assert data is None
+    assert called == []
+
+
+# --------------------------------------------------- do_POST validation edges
+
+def _raw_post(app, path, raw_body, content_type="application/json", content_length=None):
+    handler = DashboardHandler.__new__(DashboardHandler)
+    handler.server = SimpleNamespace(app=app, server_port=8765)
+    handler.path = path
+    handler.request_version = "HTTP/1.1"
+    handler.requestline = ""
+    handler.command = "POST"
+    handler.headers = Message()
+    handler.headers["Host"] = "127.0.0.1:8765"
+    handler.headers["Content-Length"] = str(len(raw_body) if content_length is None else content_length)
+    handler.headers["Content-Type"] = content_type
+    handler.headers["X-SponsorScan-Token"] = app.token
+    handler.rfile = io.BytesIO(raw_body)
+    handler.wfile = io.BytesIO()
+    handler.do_POST()
+    head, body = handler.wfile.getvalue().split(b"\r\n\r\n", 1)
+    return int(head.split(b" ")[1]), json.loads(body)
+
+
+def test_post_rejects_empty_oversized_wrong_type_and_malformed_bodies(app):
+    from local_dashboard import MAX_BODY
+
+    status, payload = _raw_post(app, "/api/profile", b"")
+    assert status == 400 and "empty" in payload["error"].lower()
+
+    status, payload = _raw_post(app, "/api/profile", b"{}", content_length=MAX_BODY + 1)
+    assert status == 400 and "large" in payload["error"].lower()
+
+    status, payload = _raw_post(app, "/api/profile", b"{}", content_type="text/plain")
+    assert status == 400 and "application/json" in payload["error"]
+
+    status, payload = _raw_post(app, "/api/profile", b"{not-json")
+    assert status == 400
+
+    status, payload = _raw_post(app, "/api/profile", b"[1, 2, 3]")
+    assert status == 400 and "JSON object" in payload["error"]
+
+    status, payload = _raw_post(app, "/api/unknown", b"{}")
+    assert status == 404

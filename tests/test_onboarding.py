@@ -1,6 +1,8 @@
 """Onboarding checks and the setup wizard's profile assembly."""
 
 import sqlite3
+import subprocess
+import sys
 from datetime import date
 
 import pytest
@@ -1211,6 +1213,27 @@ def test_run_setup_loops_past_multiple_existing_profile_collisions(tmp_path):
     saved = run_setup(lambda _p, d="": next(replies, d), profiles_dir=tmp_path)
     assert saved.name == "jane_3.json"
     assert (tmp_path / "jane_2.json").read_text(encoding="utf-8") == "{}"
+
+
+def test_doctor_recovers_a_database_whose_writer_was_killed(tmp_path):
+    db = tmp_path / "jobs.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE jobs (id, posted, note)")
+    con.executemany("INSERT INTO jobs VALUES (?, '2026-12-20', ?)",
+                    [(i, "a" * 500) for i in range(5000)])
+    con.commit()
+    con.close()
+    # A tiny cache makes SQLite write into the file before the commit that never comes.
+    subprocess.run([sys.executable, "-c",
+                    "import os, sqlite3, sys\n"
+                    "con = sqlite3.connect(sys.argv[1])\n"
+                    "con.execute('PRAGMA cache_size=5')\n"
+                    "con.execute(\"UPDATE jobs SET note = 'b'\")\n"
+                    "os._exit(9)", str(db)])
+    assert (tmp_path / "jobs.db-journal").exists()
+    results = run_checks(db_path=db, companies_path=tmp_path / "none.yaml",
+                         profile_path=None, env={}, today=date(2026, 12, 22))
+    assert next(r for r in results if r.name == "Database").status == "OK"
 
 
 def test_doctor_handles_corrupt_db_directory_db_and_half_telegram(tmp_path):

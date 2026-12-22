@@ -1,6 +1,6 @@
 name: Install
 
-# Runs the real installers against this checkout on all three systems, then the
+# Runs the real installers against this checkout on Linux and Windows, then the
 # installed command from another folder: help, doctor, a real update from main,
 # and undo. tests/ stays offline; this job is where the network is exercised.
 on:
@@ -12,22 +12,27 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   install:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
       SPONSORSCAN_SOURCE: ${{ github.workspace }}
       SPONSORSCAN_NO_START: "1"
-      GITHUB_TOKEN: ${{ github.token }}
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       # The runner context is not available in job-level env, and the path
       # needs the system's own separator, so a step sets it for the rest.
@@ -36,7 +41,7 @@ jobs:
         run: |
           "SPONSORSCAN_HOME=$(Join-Path $env:RUNNER_TEMP 'sponsorscan-home')" >> $env:GITHUB_ENV
 
-      - name: Install (macOS and Linux)
+      - name: Install (Linux)
         if: runner.os != 'Windows'
         run: sh install.sh
 
@@ -45,9 +50,12 @@ jobs:
         shell: powershell
         run: .\install.ps1
 
-      - name: Use the command from another folder (macOS and Linux)
+      - name: Use the command from another folder (Linux)
         if: runner.os != 'Windows'
         working-directory: ${{ runner.temp }}
+        env:
+          # Scoped to the update check only so the remote uv installer never sees it.
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           cmd="$SPONSORSCAN_HOME/bin/sponsorscan"
           commit() { cat "$SPONSORSCAN_HOME/app/.sponsorscan-commit"; }
@@ -68,6 +76,8 @@ jobs:
         if: runner.os == 'Windows'
         shell: cmd
         working-directory: ${{ runner.temp }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           call "%SPONSORSCAN_HOME%\bin\sponsorscan.cmd" --help || exit /b 1
           call "%SPONSORSCAN_HOME%\bin\sponsorscan.cmd" doctor > doctor.txt

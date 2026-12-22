@@ -1050,13 +1050,15 @@ const taskLines = {
     'Turning HTML soup into readable job posts...', 'Reading job descriptions so you do not have to...',
     'Refilling coffee for the Workday servers...', 'Checking under the couch cushions for new grad roles...',
     'Counting how many postings want "rockstar ninjas"...', 'Untangling 30-something career pages...',
-    'Telling the internship listings apart from the real ones...', 'Almost there. Workday is still thinking...'],
+    'Telling the internship listings apart from the real ones...'],
   history: ['Unpacking the employer table...', 'Counting H-1B filings by quarter...', 'Matching employer names to DOL records...',
     'Lining up green card filings...', "Checking the table's checksum...", 'Reading 64,000 employers, alphabetically...',
     'Telling Amazon.com Services LLC apart from Amazon Web Services...', 'Dusting off last quarter\'s filings...'],
 };
 let taskLineTimer = null;
 let taskShown = '';
+let readyShown = 0; // how much of a running fetch the matches on screen include
+let readyAt = 0;
 
 // The banner is for work in progress and failures. A finished update is
 // announced once, when this page sees it finish, rather than on every load.
@@ -1064,7 +1066,10 @@ function showTask(task) {
   const box = $('#task-status');
   const visible = Boolean(task.message) && (task.running || task.error);
   // Polling repeats the same state every few seconds; rebuilding would restart the lines.
-  const shown = visible ? `${task.running}|${task.error}|${task.action}|${task.running ? '' : task.message}` : '';
+  const shown = visible ? `${task.running}|${task.error}|${task.action}|${task.running ? task.ready > 0 : task.message}` : '';
+  const status = box.querySelector('.task-message');
+  // Only the progress moved on, so the rotating line below it carries on.
+  if (shown === taskShown && status && status.textContent !== task.message) status.textContent = task.message;
   if (shown !== taskShown) {
     taskShown = shown;
     clearInterval(taskLineTimer);
@@ -1074,13 +1079,16 @@ function showTask(task) {
       const body = node('div', 'alert-body');
       const lines = task.running ? taskLines[task.action] || [] : [];
       if (lines.length) {
-        // Screen readers hear the real status once; the rotating line is decoration.
-        const line = node('p', 'task-line', task.message); line.setAttribute('aria-hidden', 'true');
-        body.append(node('span', 'sr-only', task.message), line);
+        // The real status stays put; the rotating line under it is decoration.
+        // Screen readers hear the status once per stage, not at every board.
+        const line = node('p', 'task-line', ''); line.setAttribute('aria-hidden', 'true');
+        const status = node('p', 'task-message', task.message); status.setAttribute('aria-hidden', 'true');
+        body.append(node('span', 'sr-only', task.message), status, line);
         // A fresh order each run, so a long fetch does not loop the same few lines.
         const order = [...lines];
         for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
-        let index = -1;
+        let index = 0;
+        line.textContent = order[index];
         taskLineTimer = setInterval(() => {
           index = (index + 1) % order.length;
           const next = node('p', 'task-line', order[index]); next.setAttribute('aria-hidden', 'true');
@@ -1097,6 +1105,11 @@ function showTask(task) {
   document.querySelectorAll('#warnings button').forEach(btn => { btn.disabled = task.running; });
 }
 
+function showConnected() {
+  $('#connection').textContent = 'Connected locally';
+  $('#connection').classList.add('connected');
+}
+
 let reloadSeq = 0;
 
 async function reload(fillForm = false) {
@@ -1105,8 +1118,7 @@ async function reload(fillForm = false) {
   if (seq !== reloadSeq) return;
   boot = freshBoot; token = boot.token;
   renderAccount();
-  $('#connection').textContent = 'Connected locally';
-  $('#connection').classList.add('connected');
+  showConnected();
   if (fillForm) fillProfile();
   const data = boot.data;
   const summary = [data.jobs ? `${plural(data.jobs, 'job', 'jobs')} from ${plural(data.companies || 0, 'company', 'companies')}, fetched ${fetchedLabel(data.last_fetched)}.` : 'No jobs fetched yet.'];
@@ -1140,16 +1152,25 @@ async function pollTask() {
   pollTimer = null;
   try {
     const task = await api('/api/task'); showTask(task);
-    pollFailures = 0;
-    if (task.running) pollTimer = setTimeout(pollTask, 2000);
-    else {
+    if (task.running) {
+      if (pollFailures) { notice(''); showConnected(); pollFailures = 0; }
+      // Matches appear as soon as the quick boards are done, then at most once a
+      // minute while Workday loads, since ranking thousands of jobs takes seconds.
+      if (task.ready > readyShown && (!readyShown || Date.now() - readyAt > 60000)) {
+        readyShown = task.ready; readyAt = Date.now();
+        await reload().catch(error => notice(error.message));
+      }
+      if (!pollTimer) pollTimer = setTimeout(pollTask, 2000);
+    } else {
+      readyShown = 0;
       await reload();
       if (!task.error && task.message) success(task.message);
     }
+    pollFailures = 0; // only once the refresh worked too, or a failing one would retry forever
   } catch (error) {
     pollFailures += 1;
     notice(error.message);
-    if (pollFailures < 10) pollTimer = setTimeout(pollTask, 5000);
+    if (pollFailures < 10 && !pollTimer) pollTimer = setTimeout(pollTask, 5000);
   }
 }
 
@@ -1277,6 +1298,7 @@ function enhanceSelect(select) {
 async function updateSources(action) {
   notice('');
   const task = await api('/api/update', {action}); showTask(task);
+  readyShown = 0; pollFailures = 0;
   if (!pollTimer) pollTimer = setTimeout(pollTask, 2000);
 }
 

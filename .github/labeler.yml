@@ -4,11 +4,15 @@
 
 "area: report":
   - changed-files:
-      - any-glob-to-any-file: sponsor_daily_report.py
+      - any-glob-to-any-file:
+          - sponsor_daily_report.py
+          - skill_patterns.py
 
 "area: scanner":
   - changed-files:
-      - any-glob-to-any-file: sponsorscan.py
+      - any-glob-to-any-file:
+          - sponsorscan.py
+          - jobs_feed.py
 
 "area: boards":
   - changed-files:
@@ -26,10 +30,29 @@
 "area: alerts":
   - changed-files:
       - any-glob-to-any-file:
+          - alert_settings.py
+          - daily_run.py
           - scripts/send_job_email.py
+          - scripts/send_telegram.py
           - scripts/update_google_sheet.py
           - docs/EMAIL_SETUP.md
+          - docs/TELEGRAM_SETUP.md
           - docs/GOOGLE_SHEETS_SETUP.md
+
+"area: dashboard":
+  - changed-files:
+      - any-glob-to-any-file:
+          - local_dashboard.py
+          - dashboard/**
+          - banner.py
+
+"area: installer":
+  - changed-files:
+      - any-glob-to-any-file:
+          - install.sh
+          - install.ps1
+          - installer/**
+          - updater.py
 
 "area: docs":
   - changed-files:

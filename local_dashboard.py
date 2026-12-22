@@ -43,6 +43,8 @@ ROOT = Path(__file__).resolve().parent
 ASSETS = ROOT / "dashboard"
 STATUSES = ("saved", "applied", "interview", "offer", "rejected", "archived")
 MAX_BODY = 64 * 1024
+FETCH_TIMEOUT = 1800    # seconds for every board but Workday's; they take about 10 minutes
+HISTORY_TIMEOUT = 1800
 
 
 def now_iso():
@@ -113,7 +115,9 @@ class ApplicationStore:
                                "ORDER BY updated_at DESC", (owner,)).fetchall()
         return [self._row_to_dict(row) for row in rows]
 
-    def save(self, owner, job, status, notes):
+    def save(self, owner, job, status, notes, existing=False):
+        """Add or update an application. With `existing`, only update: one removed
+        since the caller read it stays removed."""
         if status not in STATUSES:
             raise ValueError("Choose a valid application status.")
         if not isinstance(notes, str) or len(notes) > 10000:
@@ -125,6 +129,8 @@ class ApplicationStore:
         with self.connect(immediate=True) as con:
             old = con.execute("SELECT * FROM applications WHERE owner=? AND job_key=?",
                               (owner, clean_job["job_key"])).fetchone()
+            if existing and old is None:
+                raise ValueError("This application was already removed.")
             applied = old["applied_at"] if old else None
             if status in ("applied", "interview", "offer", "rejected"):
                 if not applied:
@@ -484,25 +490,44 @@ class Dashboard:
         self.cache = None
         self.cache_signature = None
         self.task = {"running": False, "message": "", "error": False}
+        self.log = self.workspace / "last-update.log"
+        self.stage = None  # "boards" or "workday" while a fetch runs
+        self.log_offset = 0  # where that stage's output starts in the log
         self.process = None
         self.worker = None
+        self.staging = None  # this dashboard's own copy while employer history loads
         self.closing = False
+        self._settle_database()  # the last session may have closed during a fetch
         self.fetch_logo = fetch_logo  # replaced in tests, which never touch the network
         self.fetch_logo_url = fetch_logo_url
         self.logo_locks = {}
         self._domains, self._domains_signature = {}, None
         self._logo_sources = {}
-        self._cleanup_staging_files()
+        self._sweep_staging()
         if profile_path:
             load_profile(self.profile_path)
 
-    def _cleanup_staging_files(self):
-        """Remove orphaned staging DB copies left behind by interrupted updates."""
+    def _sweep_staging(self):
+        """Remove staging copies left behind by a dashboard that was killed.
+
+        Another dashboard may be using this workspace right now. An update stops
+        at HISTORY_TIMEOUT, so only a copy untouched for twice that is abandoned.
+        """
+        abandoned = time.time() - 2 * HISTORY_TIMEOUT
         for leftover in self.workspace.glob("update-*.sqlite3*"):
             try:
-                leftover.unlink(missing_ok=True)
+                if leftover.stat().st_mtime < abandoned:
+                    leftover.unlink()
             except OSError:
-                pass
+                pass  # In use or already gone; the next start tries again.
+
+    def _remove_staging(self, staging):
+        """Delete one staging copy and the files SQLite may keep beside it."""
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            try:
+                Path(f"{staging}{suffix}").unlink(missing_ok=True)
+            except OSError:
+                pass  # A cleanup failure must not leave the update marked as running.
 
     def company_domains(self):
         """Company name (as reports show it) to web domain, from companies.yaml."""
@@ -667,8 +692,9 @@ class Dashboard:
             temporary = self.profile_path.with_suffix(".json.tmp")
             temporary.write_text(json.dumps(updated, indent=2) + "\n", encoding="utf-8")
             temporary.replace(self.profile_path)
-            with self.report_lock:
-                self.cache_signature = None
+            # Not under report_lock: waiting there for a report being built would
+            # hold up every request that needs self.lock, progress included.
+            self.cache_signature = None
         return updated
 
     def setup_instructions(self):
@@ -734,7 +760,7 @@ class Dashboard:
                                      if key.startswith("reject_") or key in (
                                          "max_required_experience", "report_hours", "minimum_score")},
                 "skills": list(known_skill_names()), "data": self.data_status(),
-                "task": dict(self.task), "statuses": list(STATUSES),
+                "task": self.task_status(), "statuses": list(STATUSES),
                 "logos": self.logo_urls()}
 
     def logo_urls(self):
@@ -751,6 +777,10 @@ class Dashboard:
         from sponsor_daily_report import generate_report
 
         with self.report_lock:
+            # Taken before the profile is read, so a save in between makes this
+            # report look outdated and never files old matches under the new profile.
+            profile_time = (self.profile_path.stat().st_mtime_ns
+                            if self.profile_path.exists() else None)
             profile = self.profile()
             if profile is None:
                 return {"matches": [], "dropped": [], "counts": {}, "metadata": {},
@@ -762,7 +792,7 @@ class Dashboard:
             # window (days long) moves slowly, so a report is reused for 15
             # minutes; building one over thousands of jobs takes seconds.
             signature = (self.db_path.stat().st_mtime_ns, self.db_path.stat().st_size,
-                         self.profile_path.stat().st_mtime_ns, int(time.time() // 900))
+                         profile_time, int(time.time() // 900))
             if self.cache_signature == signature and self.cache is not None:
                 return self.cache
             if not self.data_status()["jobs"]:
@@ -803,15 +833,12 @@ class Dashboard:
             if job is None:
                 raise ValueError("This job is no longer in the feed. Refresh or add it manually.")
         self.store.save(self.owner, job, data.get("status", (old or {}).get("status", "saved")),
-                        data.get("notes", (old or {}).get("notes", "")))
+                        data.get("notes", (old or {}).get("notes", "")), existing=bool(old))
         return {"ok": True}
 
     def start_task(self, action):
-        commands = {
-            "fetch": ["fetch-jobs", "--replace", "--companies", str(self.companies)],
-            "history": ["load-lca", "--prebuilt", "--replace"],
-        }
-        if not isinstance(action, str) or action not in commands:
+        tasks = {"fetch": self._fetch, "history": self._load_history}
+        if not isinstance(action, str) or action not in tasks:
             raise ValueError("Choose fetch or history.")
         with self.lock:
             if self.task["running"]:
@@ -819,10 +846,41 @@ class Dashboard:
             self.task = {"running": True, "error": False, "action": action,
                          "message": "Fetching job boards..." if action == "fetch"
                          else "Loading the prebuilt employer history..."}
-            worker = threading.Thread(target=self._run_task, args=(action, commands[action]), daemon=True)
-            self.worker = worker
-        worker.start()
+            worker = self.worker = threading.Thread(
+                target=self._run_task, args=(tasks[action],), daemon=True)
+            worker.start()
         return dict(self.task)
+
+    def task_status(self):
+        """The current task, with a running fetch's progress read from its log.
+
+        `ready` counts the times new postings became worth showing: once when the
+        quick boards are done, then for each Workday employer.
+        """
+        with self.lock:
+            task, stage, offset = dict(self.task), self.stage, self.log_offset
+        if not task["running"] or not stage:
+            return task
+        done, total = self._progress(offset)
+        if stage == "boards":
+            task["ready"] = 0
+            if total:
+                task["message"] = f"Fetching job boards: {done} of {total} done."
+        else:
+            task["ready"] = 1 + done
+            task["message"] = "The other job boards are done. Workday is slower" + (
+                f": {done} of {total} employers done." if total else " and is loading now.")
+        return task
+
+    def _progress(self, offset):
+        """(done, total) boards, from the last counter fetch-jobs printed after offset."""
+        try:
+            with self.log.open("rb") as log:
+                log.seek(offset)
+                counters = re.findall(rb"^  \[(\d+)/(\d+)\] ", log.read(), re.M)
+        except OSError:
+            return 0, 0
+        return tuple(map(int, counters[-1])) if counters else (0, 0)
 
     def database_signature(self):
         if not self.db_path.exists():
@@ -830,18 +888,11 @@ class Dashboard:
         stat = self.db_path.stat()
         return stat.st_mtime_ns, stat.st_size
 
-    def publish_update(self, staging, action, original_signature):
-        """Only replace the usable feed after a successful staged collection."""
+    def publish_update(self, staging, original_signature):
+        """Replace the database only after the employer history loaded in full."""
         with closing(sqlite3.connect(staging, timeout=30)) as source:
-            if action == "fetch":
-                completed = source.execute("SELECT COUNT(*) FROM fetched_companies").fetchone()[0]
-                failed = source.execute("SELECT COUNT(*) FROM fetch_failures").fetchone()[0]
-                if not completed:
-                    raise RuntimeError("No job boards completed successfully. Your previous feed was kept. Check your connection and companies.yaml, then retry.")
-            else:
-                failed = 0
-                if not source.execute("SELECT COUNT(*) FROM employers").fetchone()[0]:
-                    raise RuntimeError("No employer records were loaded. Your previous data was kept.")
+            if not source.execute("SELECT COUNT(*) FROM employers").fetchone()[0]:
+                raise RuntimeError("No employer records were loaded. Your previous data was kept.")
             with self.report_lock:
                 if self.database_signature() != original_signature:
                     raise RuntimeError("The job database changed during this update. Your data was kept; retry after the other update finishes.")
@@ -849,50 +900,113 @@ class Dashboard:
                 with closing(sqlite3.connect(self.db_path, timeout=30)) as destination:
                     source.backup(destination, pages=100, sleep=0.05)
                 self.cache_signature = None
+        return "Update complete. Your matches are ready to refresh."
+
+    def _run_command(self, command, database, timeout=None, append=False):
+        """Run one sponsorscan command on `database`, with its output in the log.
+
+        Returns its exit code. Past `timeout` seconds it is stopped, and
+        subprocess.TimeoutExpired is raised.
+        """
+        env = dict(os.environ, SPONSORSCAN_DB=str(database), PYTHONUTF8="1")
+        with self.log.open("a" if append else "w", encoding="utf-8") as output:
+            with self.lock:
+                if self.closing:
+                    raise RuntimeError("Update cancelled.")
+                process = self.process = subprocess.Popen(
+                    [sys.executable, str(ROOT / "sponsorscan.py"), *command],
+                    cwd=ROOT, env=env, stdout=output, stderr=subprocess.STDOUT,
+                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+            try:
+                return process.wait(timeout=timeout)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+
+    def _fetch(self):
+        """Fetch every board, Workday's last, straight into the database.
+
+        fetch-jobs stores each employer in one transaction and keeps the old
+        postings of a board that fails. So nothing already collected is lost
+        however this ends, and the quick boards' matches show while Workday,
+        which can take an hour or more, is still loading.
+        """
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        attempted, unfinished = 0, False
+        for stage, choice, limit in (
+                ("boards", "--skip-providers", FETCH_TIMEOUT),
+                # Each Workday board has its own limit, WORKDAY_BOARD_SECONDS.
+                ("workday", "--providers", None)):
+            first = stage == "boards"
+            with self.lock:
+                self.log_offset = 0 if first or not self.log.exists() else self.log.stat().st_size
+                self.stage = stage
+            try:
+                code = self._run_command(
+                    ["fetch-jobs", "--replace", "--companies", str(self.companies), choice, "workday"],
+                    self.db_path, limit, append=not first)
+            except subprocess.TimeoutExpired:
+                unfinished = True  # Workday still gets its turn
+            else:
+                if code:
+                    raise RuntimeError("The fetch stopped early. Jobs already collected were kept. "
+                                       "Fetch again to get the rest. If it keeps stopping, see "
+                                       "last-update.log in your dashboard workspace.")
+            finally:
+                self._settle_database()
+            attempted += self._progress(self.log_offset)[0]
+        failed = self.data_status()["failed_boards"]
+        if failed >= attempted:
+            raise RuntimeError("No job board could be read. Any jobs you already had were kept. "
+                               "Check your internet connection and companies.yaml, then fetch again.")
+        if unfinished:
+            raise RuntimeError(f"Some job boards were not reached within {FETCH_TIMEOUT // 60} minutes. "
+                               "Jobs from the others were kept. Fetch again to get the rest.")
         if not failed:
             return "Update complete. Your matches are ready to refresh."
         boards = "1 job board" if failed == 1 else f"{failed} job boards"
         return f"Update complete, but {boards} did not respond. Fetch again to retry them."
 
-    def _run_task(self, action, command):
-        log = self.workspace / "last-update.log"
-        staging = self.workspace / ("update-" + uuid.uuid4().hex + ".sqlite3")
-        process = None
-        result = {"running": False, "error": False, "message": "Update cancelled."}
+    def _load_history(self):
+        staging = self.staging = self.workspace / ("update-" + uuid.uuid4().hex + ".sqlite3")
         try:
             signature = self.database_signature()
             if signature is not None:
                 with closing(sqlite3.connect(self.db_path.as_uri() + "?mode=ro", uri=True, timeout=30)) as source:
                     with closing(sqlite3.connect(staging, timeout=30)) as destination:
                         source.backup(destination, pages=100, sleep=0.05)
-            env = dict(os.environ, SPONSORSCAN_DB=str(staging), PYTHONUTF8="1")
-            with log.open("w", encoding="utf-8") as output:
-                with self.lock:
-                    if self.closing:
-                        return
-                    process = subprocess.Popen(
-                        [sys.executable, str(ROOT / "sponsorscan.py"), *command],
-                        cwd=ROOT, env=env, stdout=output, stderr=subprocess.STDOUT,
-                        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
-                    self.process = process
-                code = process.wait(timeout=1800)
-            if code:
+            if self._run_command(["load-lca", "--prebuilt", "--replace"], staging, HISTORY_TIMEOUT):
                 raise RuntimeError("Update failed. Your previous data was kept. See last-update.log in your dashboard workspace.")
-            result["message"] = self.publish_update(staging, action, signature)
-        except (OSError, RuntimeError, sqlite3.Error, subprocess.TimeoutExpired) as exc:
-            if process and process.poll() is None:
-                process.kill()
-                process.wait()
-            result = {"running": False, "error": True, "message": str(exc)}
+            return self.publish_update(staging, signature)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError(f"Loading the employer history took more than {HISTORY_TIMEOUT // 60} minutes, "
+                               "so it was stopped. Your previous data was kept. Check your internet "
+                               "connection, then try again.") from None
         finally:
-            for suffix in ("", "-wal", "-shm", "-journal"):
-                try:
-                    Path(str(staging) + suffix).unlink(missing_ok=True)
-                except OSError:
-                    pass  # A cleanup failure must not leave the update marked as running.
+            self._remove_staging(staging)
+
+    def _settle_database(self):
+        """Let SQLite undo a write that was cut off when its process was stopped.
+
+        Only a connection that may write can do it, and most here are read-only.
+        """
+        if self.db_path.exists():
+            try:
+                with closing(sqlite3.connect(self.db_path, timeout=30)) as con:
+                    con.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+            except sqlite3.Error:
+                pass  # data_status reports a database that cannot be read
+
+    def _run_task(self, work):
+        result = {"running": False, "error": True, "message": "The update stopped unexpectedly."}
+        try:
+            result = {"running": False, "error": False, "message": work()}
+        except (OSError, RuntimeError, sqlite3.Error) as exc:
+            result["message"] = str(exc)
+        finally:
             with self.lock:
-                self.process = None
-                self.worker = None
+                self.process = self.worker = self.stage = None
                 self.task = result
 
     def close(self):
@@ -909,7 +1023,8 @@ class Dashboard:
                 proc.wait(timeout=5)
         if worker and worker.is_alive():
             worker.join(timeout=5)
-        self._cleanup_staging_files()
+        if self.staging:
+            self._remove_staging(self.staging)
 
 
 class DashboardServer(ThreadingHTTPServer):
@@ -984,7 +1099,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             elif path == "/api/applications":
                 self.send(200, {"applications": app.store.list(app.owner)})
             elif path == "/api/task":
-                self.send(200, dict(app.task))
+                self.send(200, app.task_status())
             elif path == "/api/setup-guide":
                 self.send(200, app.setup_instructions())
             elif path.startswith("/logo/"):
@@ -997,7 +1112,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             else:
                 # A fixed allowlist avoids ever serving profiles, databases or credentials.
                 assets = {"/": "index.html", "/index.html": "index.html",
-                          "/app.js": "app.js", "/theme.js": "theme.js",
+                          "/app.js": "app.js", "/theme.js": "theme.js", "/glass.js": "glass.js",
                           "/style.css": "style.css",
                           "/hanken-grotesk.ttf": "hanken-grotesk.ttf",
                           "/sky-light.jpg": "sky-light.jpg", "/sky-dark.jpg": "sky-dark.jpg"}

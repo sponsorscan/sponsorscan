@@ -308,9 +308,11 @@ state file across multiple candidates.
 
 ## 10. Run the profile locally
 
-First refresh the jobs database:
+First load the employer sponsorship table (only needed once, or when a new
+quarter is published) and refresh the jobs database:
 
 ```powershell
+python sponsorscan.py load-lca --prebuilt --replace
 python sponsorscan.py fetch-jobs --replace
 ```
 
@@ -359,12 +361,13 @@ After the local report works, it can be connected to:
 
 - GitHub Actions for scheduled execution;
 - Google Sheets for live report synchronization;
-- Gmail for new-match notifications.
+- Gmail or Telegram for new-match notifications.
 
 See:
 
 ```text
 docs/EMAIL_SETUP.md
+docs/TELEGRAM_SETUP.md
 docs/GOOGLE_SHEETS_SETUP.md
 ```
 

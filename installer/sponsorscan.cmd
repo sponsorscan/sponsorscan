@@ -56,7 +56,7 @@ set /p "WIPE=Delete your data too (database, profiles, reports)? [y/N] "
 if /i not "%WIPE%"=="y" if /i not "%WIPE%"=="yes" (
   "%PY%" "%UPDATER%" keep-data "%USERPROFILE%\sponsorscan-data" || exit /b 1
 )
-powershell -NoProfile -Command "$bin = '%SPONSORSCAN_HOME%\bin'; $p = [Environment]::GetEnvironmentVariable('Path', 'User'); [Environment]::SetEnvironmentVariable('Path', (($p -split ';') | Where-Object { $_ -and $_ -ne $bin }) -join ';', 'User')"
+powershell -NoProfile -Command "$bin = Join-Path $env:SPONSORSCAN_HOME 'bin'; $p = [Environment]::GetEnvironmentVariable('Path', 'User'); [Environment]::SetEnvironmentVariable('Path', (($p -split ';') | Where-Object { $_ -and $_ -ne $bin }) -join ';', 'User')"
 cd /d "%USERPROFILE%"
 echo sponsorscan is uninstalled. Open a new terminal to drop it from PATH.
 rem (goto) ends this batch file first, so the folder holding it can be deleted.
