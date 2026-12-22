@@ -58,8 +58,9 @@ Labels are applied for you, so there is no need to set them by hand:
   `enhancement`, `docs` gives `documentation`, and `ci`, `chore`, `test` or
   `refactor` give `maintenance`. Editing the title updates it.
 - **Area labels from the files changed:** `area: report`, `area: scanner`,
-  `area: boards`, `area: setup`, `area: alerts`, `area: docs` and `area: ci`.
-  `.github/labeler.yml` maps files to areas.
+  `area: boards`, `area: setup`, `area: alerts`, `area: dashboard`,
+  `area: installer`, `area: docs` and `area: ci`. `.github/labeler.yml` maps
+  files to areas.
 
 ## Never commit personal data
 

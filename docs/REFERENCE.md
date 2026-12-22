@@ -474,7 +474,7 @@ reports for more than one person.
 | `--out matches.csv` | Path for the all-matches CSV (overrides the profile's `output_files.all_matches`) |
 | `--new-out new_jobs.csv` | Path for the new-jobs CSV (overrides the profile's `output_files.new_matches`) |
 | `--state .sponsorscan_state.json` | Path for the seen-jobs state file (overrides the profile's `output_files.state`) |
-| `--top 25` | Number of rows to print in the terminal (default 25) |
+| `--top 25` | Number of rows to print in the terminal (default 50) |
 | `--include-non-us` | Keep postings outside the United States |
 | `--include-unknown-posted` | Keep postings whose ATS supplies no usable date |
 | `--reset-state` | Treat every current match as new |
