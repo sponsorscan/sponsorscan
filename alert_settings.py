@@ -53,6 +53,8 @@ ALLOWED_ENV_KEYS = frozenset(name for name, _, _ in FIELDS) | frozenset({
     "SMTP_HOST",
     "SMTP_PORT",
     "EMAIL_SUBJECT_PREFIX",
+    "ALL_MATCHES_SHEET",
+    "NEW_JOBS_SHEET",
 })
 
 HEADER = ("# sponsorscan alert settings, written by `sponsorscan secrets`.\n"

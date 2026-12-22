@@ -151,6 +151,13 @@ def test_environment_ignores_unexpected_keys_in_secrets_file(tmp_path):
     assert env["PATH"] == "/usr/bin"
 
 
+def test_sheet_tab_names_in_the_file_reach_the_sheets_script(tmp_path):
+    path = tmp_path / "secrets.env"
+    names = {"ALL_MATCHES_SHEET": "Everything", "NEW_JOBS_SHEET": "Today"}
+    alert_settings.save(names, path)
+    assert alert_settings.environment({}, path) == names
+
+
 def test_whitespace_only_terminal_variable_uses_saved_value(tmp_path):
     path = tmp_path / "secrets.env"
     alert_settings.save({"TELEGRAM_CHAT_ID": "99"}, path)
