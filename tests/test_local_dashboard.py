@@ -291,6 +291,16 @@ def test_sky_backgrounds_are_served_as_images(app):
         assert b"image/jpeg" in headers and body[:3] == b"\xff\xd8\xff"
 
 
+def test_page_scripts_are_served_as_javascript(app):
+    status, _, page = request(app, "/")
+    assert status == 200
+    for script in ("/theme.js", "/app.js", "/glass.js"):
+        assert f'src="{script}"'.encode() in page
+        status, headers, _ = request(app, script)
+        assert status == 200
+        assert b"text/javascript" in headers
+
+
 def test_api_access_and_private_file_boundary(app):
     status, headers, body = request(app, "/api/bootstrap")
     assert status == 200

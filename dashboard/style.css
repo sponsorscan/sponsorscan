@@ -81,12 +81,15 @@ h1, h2, h3 { color: var(--ink); }
    fades into the page instead of stopping at an edge. */
 body { position: relative; isolation: isolate; }
 body::before { content: ''; position: absolute; z-index: -1; top: 0; right: 0; left: 0; height: var(--sky-height, 360px); background: var(--sky); transition: height .45s var(--ease);
-  -webkit-mask-image: linear-gradient(#000 calc(100% - 90px), transparent); mask-image: linear-gradient(#000 calc(100% - 90px), transparent); }
+  -webkit-mask-image: linear-gradient(#000 calc(100% - var(--sky-fade)), transparent); mask-image: linear-gradient(#000 calc(100% - var(--sky-fade)), transparent); }
 /* Both skies were made for this banner: calm sky over the heading and the horizon at
    70%, which this crop puts just behind the summary boxes. The pale morning sky takes
-   dark text; the dusk is dimmed slightly so its light text clears the warm horizon. */
-:root { --sky: url('/sky-light.jpg') center 71% / cover; --bar-line: rgb(23 23 23 / .1); --bar-hover: rgb(255 255 255 / .4); }
-:root[data-theme=dark] { --sky: linear-gradient(rgb(4 8 22 / .2), rgb(4 8 22 / .32)), url('/sky-dark.jpg') center 71% / cover; --bar-line: rgb(255 255 255 / .12); --bar-hover: rgb(255 255 255 / .08); }
+   dark text; the dusk is dimmed slightly so its light text clears the warm horizon.
+   The photo and shade are named on their own so the glass boxes can repeat them. */
+:root { --sky-photo: url('/sky-light.jpg'); --sky-shade: none; --sky-fade: 90px;
+  --sky: var(--sky-photo) center 71% / cover; --bar-line: rgb(23 23 23 / .1); --bar-hover: rgb(255 255 255 / .4); }
+:root[data-theme=dark] { --sky-photo: url('/sky-dark.jpg'); --sky-shade: linear-gradient(rgb(4 8 22 / .2), rgb(4 8 22 / .32));
+  --sky: var(--sky-shade), var(--sky-photo) center 71% / cover; --bar-line: rgb(255 255 255 / .12); --bar-hover: rgb(255 255 255 / .08); }
 
 /* The bar sits on the sky like the website's header: no background of its own, a
    hairline below, and it scrolls away with the page. */
@@ -175,6 +178,33 @@ h1 { font-size: 40px; font-weight: 500; line-height: 1.1; letter-spacing: -.045e
 .stat { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px; background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow-1); }
 .stat span { font-size: 13px; color: var(--muted); }
 .stat strong { font-size: 30px; line-height: 1; font-weight: 500; letter-spacing: -.045em; color: var(--ink); }
+/* Glass summary boxes, set up by glass.js. Each box shows its own copy of the sky behind
+   it (.stat-lens), which an SVG filter bends at the rim, under a blue tint (::after) with
+   a light edge. Without glass.js, or with reduced transparency, they stay white cards. */
+.stat-lens { display: none; }
+.glass-filters { position: absolute; width: 0; height: 0; overflow: hidden; }
+.summary.is-glass .stat { isolation: isolate; overflow: hidden; background: none; box-shadow: var(--glass-shadow); }
+.summary.is-glass .stat-lens { display: block; position: absolute; z-index: -2; pointer-events: none; background-repeat: no-repeat;
+  background-image: linear-gradient(transparent calc(100% - var(--sky-fade)), var(--page)), var(--sky-shade), var(--sky-photo);
+  background-size: var(--lens-sky-size), var(--lens-sky-size), var(--lens-photo-size);
+  background-position: var(--lens-sky-position), var(--lens-sky-position), var(--lens-photo-position); }
+.summary.is-glass .stat::after { content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none; background: var(--glass-tint); box-shadow: var(--glass-edge); }
+.summary.is-glass .stat > span:not(.count-bump) { color: var(--glass-label); text-shadow: var(--glass-glow); }
+.summary.is-glass .stat strong { color: var(--glass-ink); text-shadow: var(--glass-glow); }
+/* The pale morning sky takes pale blue glass and dark text, like the heading above it;
+   the dusk takes deep blue glass and white text. The edge is lit from above. */
+:root { --glass-tint: oklch(97% .03 255 / .34); --glass-ink: var(--ink); --glass-label: #3d3d42; --glass-glow: 0 1px 0 rgb(255 255 255 / .35);
+  --glass-edge: inset 0 1px 0 rgb(255 255 255 / .75), inset 0 0 0 1px rgb(255 255 255 / .28), inset 0 -1px 0 rgb(255 255 255 / .2);
+  --glass-shadow: 0 1px 2px rgb(11 31 58 / .06), 0 10px 30px rgb(11 31 58 / .1);
+  --menu-glass: rgb(255 255 255 / .66); --menu-glass-edge: inset 0 1px 0 rgb(255 255 255 / .9), inset 0 0 0 1px rgb(255 255 255 / .4); }
+:root[data-theme=dark] { --glass-tint: rgb(14 30 62 / .34); --glass-ink: #fff; --glass-label: rgb(255 255 255 / .86); --glass-glow: 0 1px 2px rgb(0 0 0 / .3);
+  --glass-edge: inset 0 1px 0 rgb(255 255 255 / .3), inset 0 0 0 1px rgb(255 255 255 / .08), inset 0 -1px 0 rgb(255 255 255 / .06);
+  --glass-shadow: 0 10px 30px rgb(0 0 0 / .3);
+  --menu-glass: rgb(22 26 36 / .66); --menu-glass-edge: inset 0 1px 0 rgb(255 255 255 / .22), inset 0 0 0 1px rgb(255 255 255 / .08); }
+/* The account menu as frosted glass, turned on by glass.js in Chrome and Edge. The blur is
+   heavy enough that the buttons under the menu never show through its labels. */
+.account-menu.is-glass { background: var(--menu-glass); box-shadow: var(--menu-glass-edge), var(--shadow-3);
+  backdrop-filter: blur(16px) saturate(1.3); }
 
 /* Toolbar and menus */
 .toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 14px; }

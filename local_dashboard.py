@@ -910,7 +910,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             else:
                 # A fixed allowlist avoids ever serving profiles, databases or credentials.
                 assets = {"/": "index.html", "/index.html": "index.html",
-                          "/app.js": "app.js", "/theme.js": "theme.js",
+                          "/app.js": "app.js", "/theme.js": "theme.js", "/glass.js": "glass.js",
                           "/style.css": "style.css",
                           "/hanken-grotesk.ttf": "hanken-grotesk.ttf",
                           "/sky-light.jpg": "sky-light.jpg", "/sky-dark.jpg": "sky-dark.jpg"}
