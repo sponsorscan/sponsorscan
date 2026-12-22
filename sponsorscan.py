@@ -38,6 +38,7 @@ import re
 import sqlite3
 import sys
 import time
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
@@ -193,7 +194,8 @@ CREATE TABLE IF NOT EXISTS probe_cache (
 
 
 def connect():
-    con = sqlite3.connect(DB_PATH)
+    # The dashboard reads the database while a fetch writes to it, so wait for it.
+    con = sqlite3.connect(DB_PATH, timeout=30)
     con.executescript(SCHEMA)
     have = {r[1] for r in con.execute("PRAGMA table_info(employers)")}
     for col in ("lvl1", "lvl2", "lvl3", "lvl4"):
@@ -1022,6 +1024,10 @@ WORKDAY_MAX_WAIT = 60
 # can be that tenant's own limit; this many in a row means the network, so
 # fetch-jobs skips the rest of the Workday boards for the run.
 WORKDAY_REFUSALS_BEFORE_SKIP = 2
+# A board that is slowed down but never refused can take most of an hour. Past
+# this it fails as too slow and the fetch moves on to the next one. Even the
+# largest board takes only a few minutes when Workday answers normally.
+WORKDAY_BOARD_SECONDS = 600
 _WORKDAY_AGE = re.compile(r"posted\s+(today|yesterday|(\d+)\+?\s+days?\s+ago)", re.I)
 
 
@@ -1031,15 +1037,28 @@ def _workday_refused(exc):
     return getattr(response, "status_code", None) == 429
 
 
-def _workday_json(send):
-    """The JSON from send(), once Workday stops answering 429 or the backoff runs out."""
+class WorkdayTooSlow(Exception):
+    """A Workday board that ran past WORKDAY_BOARD_SECONDS."""
+
+
+def _workday_json(send, deadline):
+    """The JSON from send(), once Workday stops answering 429 or the backoff runs out.
+
+    Raises WorkdayTooSlow once time.monotonic() reaches deadline."""
+    def in_time(wait=0):
+        if time.monotonic() + wait >= deadline:
+            raise WorkdayTooSlow(f"too slow: not read within {WORKDAY_BOARD_SECONDS // 60} minutes")
+
     for wait in WORKDAY_BACKOFF:
+        in_time()
         r = send()
         if r.status_code != 429:
             break
         asked = r.headers.get("Retry-After", "").strip()
         # Retry-After may also be a date; the backoff step stands in for it.
-        time.sleep(min(int(asked), WORKDAY_MAX_WAIT) if asked.isdigit() else wait)
+        wait = min(int(asked), WORKDAY_MAX_WAIT) if asked.isdigit() else wait
+        in_time(wait)
+        time.sleep(wait)
     else:
         r = send()  # the last try; a 429 now fails the request
     r.raise_for_status()
@@ -1074,22 +1093,23 @@ def fetch_workday(slug, max_age_days=WORKDAY_MAX_AGE_DAYS):
     facets = parse_qs(query)
     api = f"https://{tenant}.{wd}.myworkdayjobs.com/wday/cxs/{tenant}/{site}"
     headers = {**UA, "Accept": "application/json"}
+    deadline = time.monotonic() + WORKDAY_BOARD_SECONDS
 
     def list_page(offset):
         page = _workday_json(lambda: requests.post(f"{api}/jobs", headers=headers, timeout=25, json={
             "appliedFacets": facets, "limit": WORKDAY_PAGE, "offset": offset,
-            "searchText": ""}))
+            "searchText": ""}), deadline)
         time.sleep(WORKDAY_DETAIL_DELAY)
         return page
 
     def detail(path):
         try:
-            return _workday_json(lambda: requests.get(
-                f"{api}{path}", headers=UA, timeout=25)).get("jobPostingInfo") or {}
+            info = _workday_json(lambda: requests.get(
+                f"{api}{path}", headers=UA, timeout=25), deadline).get("jobPostingInfo") or {}
         except (requests.RequestException, ValueError) as exc:
-            return exc
-        finally:
-            time.sleep(WORKDAY_DETAIL_DELAY)
+            info = exc
+        time.sleep(WORKDAY_DETAIL_DELAY)
+        return info
 
     # The list has no usable sort order, so every page is read. The first page
     # gives the total; the rest go through a small pool, since a big employer
@@ -1141,15 +1161,58 @@ FETCHERS = {"greenhouse": fetch_greenhouse, "lever": fetch_lever, "ashby": fetch
             "workday": fetch_workday}
 
 
+def _forget_unlisted(con, boards, listed, selected):
+    """Drop what a --replace fetch would otherwise keep for good: postings and
+    failures of boards no longer in companies.yaml, for the selected providers."""
+    employers = {(provider, norm_employer(display)) for provider, _, display, _ in boards}
+    names = {f"{provider}/{slug}" for provider, slug, _, _ in boards}
+    for source, employer in con.execute(
+            "SELECT DISTINCT source, company_norm FROM jobs").fetchall():
+        if selected(source) and (source, employer) not in employers:
+            con.execute("DELETE FROM jobs WHERE source IS ? AND company_norm IS ?",
+                        (source, employer))
+    for (board,) in con.execute("SELECT board FROM fetch_failures").fetchall():
+        if selected(board.split("/")[0]) and board not in names:
+            con.execute("DELETE FROM fetch_failures WHERE board = ?", (board,))
+    for (employer,) in con.execute("SELECT company_norm FROM fetched_companies").fetchall():
+        if employer not in listed:
+            con.execute("DELETE FROM fetched_companies WHERE company_norm = ?", (employer,))
+
+
 def cmd_fetch_jobs(args):
     with open(args.companies, encoding="utf-8") as fh:
         cfg = yaml.safe_load(fh)
 
+    # --providers takes only the named providers and --skip-providers leaves some
+    # out: the website's list fetches Workday from a home connection and the rest
+    # from GitHub's servers, which Workday refuses. The dashboard fetches Workday
+    # last, so its slow boards never hold up the others.
+    only = {p.strip() for p in (getattr(args, "providers", None) or "").split(",") if p.strip()}
+    skip = {p.strip() for p in (getattr(args, "skip_providers", None) or "").split(",") if p.strip()}
+
+    def selected(provider):
+        return (not only or provider in only) and provider not in skip
+
+    boards = []  # (provider, slug, display name, lca_name) to fetch, in order
+    listed = set()  # every employer in companies.yaml, fetched this time or not
+    for provider, entries in (cfg.get("companies") or {}).items():
+        if selected(provider) and provider not in FETCHERS:
+            print(f"  ! unknown provider '{provider}', skipping")
+        for entry in entries or []:
+            lca_name = None
+            if isinstance(entry, dict):
+                slug = entry.get("slug")
+                display = entry.get("name") or slug
+                lca_name = entry.get("lca_name")
+            else:
+                slug, display = entry, entry
+            listed.add(norm_employer(display))
+            if selected(provider) and provider in FETCHERS:
+                boards.append((provider, slug, display, lca_name))
+
     con = connect()
     if args.replace:
-        con.execute("DELETE FROM jobs")
-        con.execute("DELETE FROM fetched_companies")
-        con.execute("DELETE FROM fetch_failures")
+        _forget_unlisted(con, boards, listed, selected)
     # SpeedyApply feeds were removed: their rows had no posting text, so the
     # citizenship, clearance, degree and experience checks could not run on
     # them. Rows a feed stored before go now, even without --replace.
@@ -1160,70 +1223,69 @@ def cmd_fetch_jobs(args):
         print("  ! companies.yaml has a `feeds:` section. Feeds are no longer "
               "supported, so it is ignored; you can delete it.\n")
 
-    # --providers takes only the named providers and --skip-providers leaves some
-    # out: the website's list fetches Workday from a home connection and the rest
-    # from GitHub's servers, which Workday refuses.
-    only = {p.strip() for p in (getattr(args, "providers", None) or "").split(",") if p.strip()}
-    skip = {p.strip() for p in (getattr(args, "skip_providers", None) or "").split(",") if p.strip()}
+    # With --replace, an employer's old postings go in the same transaction that
+    # stores the new ones, so a board that fails, or a fetch that is stopped,
+    # keeps what was there. An employer can have several boards on one provider,
+    # and its old postings go only once all of them have answered.
+    unread = Counter((provider, norm_employer(display)) for provider, _, display, _ in boards)
+    fresh = defaultdict(set)
 
     total, failed, refused_in_a_row, skipped = 0, [], 0, 0
-    for provider, entries in (cfg.get("companies") or {}).items():
-        if (only and provider not in only) or provider in skip:
-            continue
-        fetcher = FETCHERS.get(provider)
-        if not fetcher:
-            print(f"  ! unknown provider '{provider}', skipping")
-            continue
-        for entry in entries or []:
-            lca_name = None
-            if isinstance(entry, dict):
-                slug = entry.get("slug")
-                display = entry.get("name") or slug
-                lca_name = entry.get("lca_name")
-            else:
-                slug, display = entry, entry
-            try:
-                if provider == "workday" and refused_in_a_row >= WORKDAY_REFUSALS_BEFORE_SKIP:
-                    skipped += 1
-                    raise RuntimeError("skipped: Workday refused the boards before it, "
-                                       "so this network is likely blocked")
-                if provider == "workday":
-                    jobs = fetcher(slug, max_age_days=args.workday_days)
-                else:
-                    jobs = fetcher(slug)
-            except Exception as exc:
-                if provider == "workday" and _workday_refused(exc):
-                    refused_in_a_row += 1
-                failed.append(f"{provider}/{slug}: {exc}")
-                # Read by the notification email, so a dead board is noticed.
-                con.execute("INSERT OR REPLACE INTO fetch_failures VALUES (?, ?, ?)",
-                            (f"{provider}/{slug}", str(exc)[:200],
-                             time.strftime("%Y-%m-%d %H:%M")))
-                con.commit()
-                continue
+    for n, (provider, slug, display, lca_name) in enumerate(boards, 1):
+        # local_dashboard.py reads this counter to show progress, so it is
+        # flushed: output to a file is otherwise held back.
+        counter = f"  [{n}/{len(boards)}] {display:<28} {provider:<11}"
+        try:
+            if provider == "workday" and refused_in_a_row >= WORKDAY_REFUSALS_BEFORE_SKIP:
+                skipped += 1
+                raise RuntimeError("skipped: Workday refused the boards before it, "
+                                   "so this network is likely blocked")
             if provider == "workday":
-                refused_in_a_row = 0
-            rows = [(
-                j["job_key"], j["source"], display, norm_employer(display),
-                j["title"], j["location"], j["url"], j["posted"],
-                j["description"][:20000], time.strftime("%Y-%m-%d %H:%M"), lca_name,
-            ) for j in jobs]
-            con.executemany(
-                "INSERT OR REPLACE INTO jobs (job_key, source, company, company_norm, "
-                "title, location, url, posted, description, fetched_at, lca_name) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?)", rows)
-            # The report baselines employers it has not tracked before. A board
-            # that answered with no postings is tracked all the same, so its
-            # first real opening is reported rather than silenced.
-            con.execute("DELETE FROM fetch_failures WHERE board = ?",
-                        (f"{provider}/{slug}",))
-            con.execute(
-                "INSERT OR REPLACE INTO fetched_companies VALUES (?, ?)",
-                (norm_employer(display), time.strftime("%Y-%m-%d %H:%M")))
+                jobs = FETCHERS[provider](slug, max_age_days=args.workday_days)
+            else:
+                jobs = FETCHERS[provider](slug)
+        except Exception as exc:
+            if provider == "workday" and _workday_refused(exc):
+                refused_in_a_row += 1
+            failed.append(f"{provider}/{slug}: {exc}")
+            # Read by the notification email, so a dead board is noticed.
+            con.execute("INSERT OR REPLACE INTO fetch_failures VALUES (?, ?, ?)",
+                        (f"{provider}/{slug}", str(exc)[:200],
+                         time.strftime("%Y-%m-%d %H:%M")))
             con.commit()
-            total += len(rows)
-            print(f"  {display:<28} {provider:<11} {len(rows):>4} postings")
-            time.sleep(args.delay)
+            print(f"{counter} failed", flush=True)
+            continue
+        if provider == "workday":
+            refused_in_a_row = 0
+        employer = norm_employer(display)
+        rows = [(
+            j["job_key"], j["source"], display, employer,
+            j["title"], j["location"], j["url"], j["posted"],
+            j["description"][:20000], time.strftime("%Y-%m-%d %H:%M"), lca_name,
+        ) for j in jobs]
+        con.executemany(
+            "INSERT OR REPLACE INTO jobs (job_key, source, company, company_norm, "
+            "title, location, url, posted, description, fetched_at, lca_name) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?)", rows)
+        unread[provider, employer] -= 1
+        fresh[provider, employer].update(row[0] for row in rows)
+        if args.replace and not unread[provider, employer]:
+            stored = con.execute("SELECT job_key FROM jobs WHERE source = ? AND company_norm = ?",
+                                 (provider, employer)).fetchall()
+            con.executemany("DELETE FROM jobs WHERE job_key = ?",
+                            [key for key in stored if key[0] not in fresh[provider, employer]])
+        # The report baselines employers it has not tracked before. A board
+        # that answered with no postings is tracked all the same, so its
+        # first real opening is reported rather than silenced.
+        con.execute("DELETE FROM fetch_failures WHERE board = ?",
+                    (f"{provider}/{slug}",))
+        con.execute(
+            "INSERT OR REPLACE INTO fetched_companies VALUES (?, ?)",
+            (employer, time.strftime("%Y-%m-%d %H:%M")))
+        con.commit()
+        total += len(rows)
+        print(f"{counter} {len(rows):>4} postings", flush=True)
+        time.sleep(args.delay)
 
     con.close()
     print(f"\n{total:,} postings stored.")
@@ -2056,7 +2118,10 @@ def main():
 
     b = sub.add_parser("fetch-jobs", help="Pull live postings from ATS job boards")
     b.add_argument("--companies", default=default_companies())
-    b.add_argument("--replace", action="store_true")
+    b.add_argument("--replace", action="store_true",
+                   help="Replace each employer's stored postings once its boards answer, and "
+                        "drop employers no longer in companies.yaml. A board that fails "
+                        "keeps its earlier postings")
     b.add_argument("--delay", type=float, default=0.4, help="Seconds between boards")
     b.add_argument("--workday-days", type=int, default=WORKDAY_MAX_AGE_DAYS,
                    help="Fetch Workday postings up to this many days old "
