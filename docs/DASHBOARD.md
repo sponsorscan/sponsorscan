@@ -168,10 +168,10 @@ profile starts a separate application view, though old records remain stored.
   that part is done, usually within about 10 minutes. Workday follows. It is much
   slower, from half an hour to a few hours, so each employer's jobs are saved as
   it finishes and Matches refreshes about once a minute. The status shows how many
-  boards are done.
+  boards are done. Each Workday board has a 10-minute time limit.
 - Fetched jobs are saved employer by employer. A board that fails, or takes too
   long, keeps its earlier jobs and is reported, and stopping a fetch loses nothing
-  already saved. The employer history is staged separately, so a failed load
+  already saved. On a first fetch, timed-out boards have no earlier jobs to show until a later successful fetch. The employer history is staged separately, so a failed load
   leaves the previous data intact.
 - Saved applications keep their own job snapshots. Changing the feed or the
   report window does not remove application history.
