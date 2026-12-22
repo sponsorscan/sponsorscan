@@ -111,6 +111,10 @@ Open the menu under your name at the top right and choose Light, Dark or System.
 The dashboard follows the system setting until you choose, then remembers your
 choice.
 
+On Matches, the three summary boxes are glass over the sky, bent slightly at the
+edge. With "reduce transparency" turned on in your system's accessibility
+settings, or a high-contrast mode, they are plain cards instead.
+
 ## Company logos
 
 Logos are fetched once from each company's own site, using its `domain:` in
