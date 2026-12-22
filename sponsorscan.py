@@ -29,14 +29,17 @@ Run `python sponsorscan.py <command> --help` for per-command options.
 
 import argparse
 import csv
+import difflib
 import gzip
 import hashlib
 import html
+import io
 import json
 import os
 import re
 import sqlite3
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -75,11 +78,16 @@ def default_companies():
 # Suffixes and filler tokens stripped before matching employer names. "Google
 # LLC", "GOOGLE INC." and "Google, Inc" all collapse to "google".
 _SUFFIXES = {
-    "inc", "incorporated", "llc", "l l c", "lp", "llp", "plc", "ltd", "limited",
+    "inc", "incorporated", "llc", "lp", "llp", "plc", "ltd", "limited", "pbc",
     "co", "corp", "corporation", "company", "holdings", "holding", "group",
     "usa", "us", "america", "americas", "na", "the", "and", "of",
 }
 
+# Collapse dotted legal abbreviations ("L.L.C.", "N.A.", "U.S.A.", "P.B.C.")
+# before stripping punctuation so they reduce to single suffix tokens.
+_DOTTED_ABBR = re.compile(
+    r"\b(?:l\.\s*l\.\s*c|l\.\s*l\.\s*p|l\.\s*p|n\.\s*a|u\.\s*s\.\s*a|u\.\s*s|p\.\s*b\.\s*c)\.?(?=\W|$)"
+)
 _PUNCT = re.compile(r"[^a-z0-9 ]+")
 _WS = re.compile(r"\s+")
 
@@ -89,10 +97,20 @@ def norm_employer(name):
     if not name:
         return ""
     s = str(name).lower()
+    s = _DOTTED_ABBR.sub(lambda m: re.sub(r"[\s.]+", "", m.group(0)), s)
     s = s.replace("&", " and ")
     s = _PUNCT.sub(" ", s)
     toks = [t for t in _WS.sub(" ", s).strip().split(" ") if t and t not in _SUFFIXES]
     return " ".join(toks)
+
+
+def safe_http_url(url):
+    """Return `url` stripped if it is a valid http/https URL, else ''."""
+    raw = str(url or "").strip()
+    if not raw or any(ch.isspace() or ord(ch) < 32 for ch in raw):
+        return ""
+    parsed = urlsplit(raw)
+    return raw if parsed.scheme in ("http", "https") and parsed.hostname else ""
 
 
 # ------------------------------------------------------------------- db schema
@@ -187,13 +205,19 @@ CREATE TABLE IF NOT EXISTS probe_cache (
     ok         INTEGER,
     n_jobs     INTEGER,
     checked_at TEXT,
+    resolved   TEXT,
     PRIMARY KEY (provider, slug)
 );
 """
 
 
 def connect():
-    con = sqlite3.connect(DB_PATH)
+    con = sqlite3.connect(DB_PATH, timeout=30.0)
+    try:
+        con.execute("PRAGMA busy_timeout = 30000")
+        con.execute("PRAGMA journal_mode = WAL")
+    except sqlite3.OperationalError:
+        pass
     con.executescript(SCHEMA)
     have = {r[1] for r in con.execute("PRAGMA table_info(employers)")}
     for col in ("lvl1", "lvl2", "lvl3", "lvl4"):
@@ -245,6 +269,34 @@ WANTED = {
 _YEAR_TITLES, _YEAR_STATES = 40, 20
 
 
+_STATE_ABBR = {
+    "ALABAMA": "AL", "ALASKA": "AK", "ARIZONA": "AZ", "ARKANSAS": "AR",
+    "CALIFORNIA": "CA", "COLORADO": "CO", "CONNECTICUT": "CT", "DELAWARE": "DE",
+    "DISTRICT OF COLUMBIA": "DC", "FLORIDA": "FL", "GEORGIA": "GA", "HAWAII": "HI",
+    "IDAHO": "ID", "ILLINOIS": "IL", "INDIANA": "IN", "IOWA": "IA", "KANSAS": "KS",
+    "KENTUCKY": "KY", "LOUISIANA": "LA", "MAINE": "ME", "MARYLAND": "MD",
+    "MASSACHUSETTS": "MA", "MICHIGAN": "MI", "MINNESOTA": "MN", "MISSISSIPPI": "MS",
+    "MISSOURI": "MO", "MONTANA": "MT", "NEBRASKA": "NE", "NEVADA": "NV",
+    "NEW HAMPSHIRE": "NH", "NEW JERSEY": "NJ", "NEW MEXICO": "NM", "NEW YORK": "NY",
+    "NORTH CAROLINA": "NC", "NORTH DAKOTA": "ND", "OHIO": "OH", "OKLAHOMA": "OK",
+    "OREGON": "OR", "PENNSYLVANIA": "PA", "PUERTO RICO": "PR", "RHODE ISLAND": "RI",
+    "SOUTH CAROLINA": "SC", "SOUTH DAKOTA": "SD", "TENNESSEE": "TN", "TEXAS": "TX",
+    "UTAH": "UT", "VERMONT": "VT", "VIRGINIA": "VA", "WASHINGTON": "WA",
+    "WEST VIRGINIA": "WV", "WISCONSIN": "WI", "WYOMING": "WY",
+}
+
+
+def _normalize_state(value):
+    raw = str(value or "").strip().upper()
+    if not raw:
+        return ""
+    if raw in _STATE_ABBR:
+        return _STATE_ABBR[raw]
+    if len(raw) == 2 and raw.isalpha():
+        return raw
+    return ""
+
+
 def _fiscal_quarter(value):
     """(fiscal_year, quarter) of a decision date, or None when unreadable.
 
@@ -253,7 +305,12 @@ def _fiscal_quarter(value):
     if isinstance(value, datetime):
         day = value
     else:
-        text = str(value or "").strip()[:10]
+        raw = str(value or "").strip()
+        if not raw:
+            return None
+        # Take the date token before any space or ISO 'T' time component so
+        # single-digit Excel dates like '6/30/2026 12:00:00 AM' are not truncated.
+        text = raw.split()[0].split("T")[0]
         for fmt in ("%Y-%m-%d", "%m/%d/%Y"):
             try:
                 day = datetime.strptime(text, fmt)
@@ -360,12 +417,14 @@ def _iter_rows(path):
     if path.lower().endswith((".xlsx", ".xlsm")):
         from openpyxl import load_workbook
         wb = load_workbook(path, read_only=True, data_only=True)
-        ws = wb[wb.sheetnames[0]]
-        for row in ws.iter_rows(values_only=True):
-            yield list(row)
-        wb.close()
+        try:
+            ws = wb[wb.sheetnames[0]]
+            for row in ws.iter_rows(values_only=True):
+                yield list(row)
+        finally:
+            wb.close()
     else:
-        with open(path, newline="", encoding="utf-8", errors="replace") as fh:
+        with open(path, newline="", encoding="utf-8-sig", errors="replace") as fh:
             for row in csv.reader(fh):
                 yield row
 
@@ -417,16 +476,18 @@ def _download(url, sources, replace):
     import onboarding
 
     local = onboarding.local_filename_for(url)
+    part = local + ".part"
     print(f"Downloading {url} -> {local} (DOL's files are 60-120 MB each)")
     try:
         with requests.get(url, stream=True, headers=UA, timeout=120) as r:
             r.raise_for_status()
-            with open(local, "wb") as fh:
+            with open(part, "wb") as fh:
                 for chunk in r.iter_content(1 << 20):
                     fh.write(chunk)
+        os.replace(part, local)
     except requests.RequestException as exc:
-        if os.path.exists(local):
-            os.remove(local)  # a partial file would load as a short dataset
+        if os.path.exists(part):
+            os.remove(part)  # a partial file would load as a short dataset
         # Browsers save to Downloads, and a full path works from any folder.
         downloads = Path.home() / "Downloads"
         files = " ".join(
@@ -440,7 +501,44 @@ def _download(url, sources, replace):
             + "".join(f"  {s}\n" for s in sources if _is_url(s))
             + "then load them with:\n"
             f"  python sponsorscan.py load-lca {files}{' --replace' if replace else ''}")
+    except BaseException:
+        if os.path.exists(part):
+            os.remove(part)
+        raise
     return local
+
+
+def _merge_quarter_rows(kind, existing_rows, incoming_rows):
+    """Combine two quarter row lists for the same (fiscal_year, quarter)."""
+    if kind == "perm":
+        merged = {}
+        for key, display, cert, den, wd in (*existing_rows, *incoming_rows):
+            rec = merged.setdefault(key, [display, 0, 0, 0])
+            rec[0] = display
+            rec[1] += cert or 0
+            rec[2] += den or 0
+            rec[3] += wd or 0
+        return [(key, *rec) for key, rec in merged.items()]
+
+    merged = {}
+    for (key, display, cert, den, wd, titles, states,
+         l1, l2, l3, l4, sec, hires) in (*existing_rows, *incoming_rows):
+        rec = merged.setdefault(key, {
+            "display": display, "counts": [0] * 9, "titles": {}, "states": {},
+        })
+        rec["display"] = display
+        for i, v in enumerate((cert, den, wd, l1, l2, l3, l4, sec, hires)):
+            rec["counts"][i] += v or 0
+        for field, raw in (("titles", titles), ("states", states)):
+            for k, v in json.loads(raw or "{}").items():
+                rec[field][k] = rec[field].get(k, 0) + v
+    return [
+        (key, rec["display"], *rec["counts"][:3],
+         json.dumps(_top(rec["titles"], _YEAR_TITLES)),
+         json.dumps(_top(rec["states"], _YEAR_STATES)),
+         *rec["counts"][3:])
+        for key, rec in merged.items()
+    ]
 
 
 def cmd_load_lca(args):
@@ -458,9 +556,12 @@ def cmd_load_lca(args):
         green = f"; green card filings {meta['perm_quarters']}" if meta.get("perm_quarters") else ""
         print(f"Prebuilt table built {meta.get('built', '?')}, "
               f"covering {meta.get('quarters', '?')}{green}.")
-        for kind, quarters in by_kind.items():
-            _store_quarters(quarters, f"prebuilt {meta.get('built', '')}".strip(),
-                            args.replace, kind)
+        source = f"prebuilt {meta.get('built', '')}".strip()
+        _store_batches(
+            [(kind, quarters, source) for kind, quarters in by_kind.items()],
+            replace=args.replace,
+            clear_all_kinds=args.replace,
+        )
         return
     if not args.latest and not paths:
         raise SystemExit(
@@ -477,11 +578,10 @@ def cmd_load_lca(args):
     # must not be found out only afterwards.
     local = [_download(s, sources, args.replace) if _is_url(s) else s for s in sources]
     read = [_read_disclosure(src) for src in local]
-    cleared = set()  # --replace clears each kind before its first file only
-    for src, (kind, quarters) in zip(local, read):
-        _store_quarters(quarters, os.path.basename(src),
-                        args.replace and kind not in cleared, kind)
-        cleared.add(kind)
+    _store_batches(
+        [(kind, quarters, os.path.basename(src)) for src, (kind, quarters) in zip(local, read)],
+        replace=args.replace,
+    )
 
 
 def _read_disclosure(src):
@@ -532,14 +632,15 @@ def _read_lca(rows, idx):
             rec["denied"] += 1
         elif status.startswith("WITHDRAWN"):
             rec["withdrawn"] += 1
+        else:
+            continue
 
         t = get("title")
         if t:
             t = str(t).strip().lower()[:80]
             rec["titles"][t] = rec["titles"].get(t, 0) + 1
-        st = get("state")
+        st = _normalize_state(get("state"))
         if st:
-            st = str(st).strip().upper()[:2]
             rec["states"][st] = rec["states"].get(st, 0) + 1
         lvl = str(get("wage_level") or "").strip().upper().replace("LEVEL", "").strip()
         lvl_n = {"I": 1, "II": 2, "III": 3, "IV": 4,
@@ -551,7 +652,7 @@ def _read_lca(rows, idx):
         try:
             if float(get("new_employment") or 0) > 0:
                 rec["new_hires"] += 1
-        except ValueError:
+        except (ValueError, TypeError):
             pass
 
     print(f"Read {n:,} rows, {len({k for e in agg.values() for k in e}):,} "
@@ -610,53 +711,103 @@ _PERM_COLUMNS = ("fiscal_year", "quarter", "employer_norm", "employer_display",
 _KIND_COLUMNS = {"lca": _QUARTER_COLUMNS, "perm": _PERM_COLUMNS}
 
 
-def _store_quarters(quarters, source, replace, kind="lca"):
-    """Replace the given quarters of one kind of filing, then rebuild `employers`.
+def _is_straggler_quarter(quarters, fyq, rows, existing_count):
+    """True when `fyq` is a tiny straggler tail in another quarter's file.
 
-    `kind` is "lca" or "perm". `quarters` maps (fiscal_year, quarter) to rows
-    of that kind's per-quarter table without their first two columns.
-    `replace` clears that kind only. Called only once a whole file has been
-    read and checked, so a failed read leaves the database as it was.
+    A Q2 file occasionally holds a handful of delayed Q1 rows. Deleting the
+    whole existing Q1 quarter for those few stragglers would wipe tens of
+    thousands of employer records.
     """
-    columns = _KIND_COLUMNS[kind]
-    table, loads = f"{kind}_quarter_employers", f"{kind}_quarters"
-    con = connect()
-    loaded = con.execute("SELECT COUNT(*) FROM lca_quarters").fetchone()[0]
-    # Employers loaded before quarters were tracked cannot be combined with others.
-    legacy = not loaded and con.execute("SELECT COUNT(*) FROM employers").fetchone()[0]
-    if legacy and kind == "perm":
-        con.close()
-        raise SystemExit("The LCA data in this database predates multi-year loading, "
-                         "so green card filings cannot be added to it. Load the LCA "
-                         "files again first (or `load-lca --prebuilt --replace`).")
-    if replace or legacy:
-        if legacy and not replace:
-            print("The employer data already loaded predates multi-year loading, so "
-                  "this file replaces it. Load your other files again to combine them.")
-        for name in (table, loads) + (("employers",) if legacy else ()):
-            con.execute(f"DELETE FROM {name}")
+    if fyq[0] <= 0 or existing_count < 10:
+        return False
+    largest = max((len(r) for r in quarters.values()), default=0)
+    return len(rows) < existing_count * 0.1 and largest >= len(rows) * 5
 
-    placeholders = ",".join("?" * len(columns))
-    for (fiscal_year, quarter), rows in quarters.items():
-        con.execute(f"DELETE FROM {table} WHERE fiscal_year = ? AND quarter = ?",
-                    (fiscal_year, quarter))
-        con.executemany(
-            f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({placeholders})",
-            [(fiscal_year, quarter, *row) for row in rows])
-        con.execute(f"INSERT OR REPLACE INTO {loads} VALUES (?, ?, ?, ?)",
-                    (fiscal_year, quarter, source, time.strftime("%Y-%m-%d %H:%M")))
-    total = _rebuild_employers(con)
-    held = _describe_quarters(con.execute(
-        "SELECT fiscal_year, quarter FROM lca_quarters WHERE fiscal_year > 0"))
-    green = _describe_quarters(con.execute(
-        "SELECT fiscal_year, quarter FROM perm_quarters WHERE fiscal_year > 0"))
-    con.commit()
-    con.close()
-    this = _describe_quarters(q for q in quarters if q[0]) or "a file with no decision dates"
-    what = "green card filings for " if kind == "perm" else ""
-    print(f"Loaded {what}{this}. {DB_PATH} now holds {total:,} employers"
-          f"{', from ' + held if held else ''}"
-          f"{'; green card filings from ' + green if green else ''}.")
+
+def _store_batches(batches, replace=False, clear_all_kinds=False):
+    """Store one or more (kind, quarters, source) batches in one transaction."""
+    if not batches:
+        return
+    con = connect()
+    try:
+        loaded = con.execute("SELECT COUNT(*) FROM lca_quarters").fetchone()[0]
+        # Employers loaded before quarters were tracked cannot be combined with others.
+        legacy = not loaded and con.execute("SELECT COUNT(*) FROM employers").fetchone()[0]
+        if legacy and any(kind == "perm" for kind, _, _ in batches):
+            raise SystemExit("The LCA data in this database predates multi-year loading, "
+                             "so green card filings cannot be added to it. Load the LCA "
+                             "files again first (or `load-lca --prebuilt --replace`).")
+        cleared_kinds = set()
+        if clear_all_kinds or legacy:
+            if legacy and not replace:
+                print("The employer data already loaded predates multi-year loading, so "
+                      "this file replaces it. Load your other files again to combine them.")
+            for kind in ("lca", "perm"):
+                if clear_all_kinds or kind == "lca":
+                    con.execute(f"DELETE FROM {kind}_quarter_employers")
+                    con.execute(f"DELETE FROM {kind}_quarters")
+                    cleared_kinds.add(kind)
+            if legacy:
+                con.execute("DELETE FROM employers")
+
+        loaded_summary = []
+        for kind, quarters, source in batches:
+            columns = _KIND_COLUMNS[kind]
+            table, loads = f"{kind}_quarter_employers", f"{kind}_quarters"
+            if replace and kind not in cleared_kinds:
+                con.execute(f"DELETE FROM {table}")
+                con.execute(f"DELETE FROM {loads}")
+                cleared_kinds.add(kind)
+
+            placeholders = ",".join("?" * len(columns))
+            select_cols = ", ".join(columns[2:])
+            for (fiscal_year, quarter), rows in quarters.items():
+                existing = con.execute(
+                    f"SELECT {select_cols} FROM {table} WHERE fiscal_year = ? AND quarter = ?",
+                    (fiscal_year, quarter),
+                ).fetchall()
+                existing_source_row = con.execute(
+                    f"SELECT source FROM {loads} WHERE fiscal_year = ? AND quarter = ?",
+                    (fiscal_year, quarter),
+                ).fetchone()
+                existing_source = existing_source_row[0] if existing_source_row else None
+
+                if existing and _is_straggler_quarter(quarters, (fiscal_year, quarter), rows, len(existing)):
+                    # Merge straggler rows into the intact quarter instead of wiping it.
+                    rows = _merge_quarter_rows(kind, existing, rows)
+                elif existing and fiscal_year == 0 and existing_source and existing_source != source:
+                    # Two separate dateless files both land in (0, 0); combine them.
+                    rows = _merge_quarter_rows(kind, existing, rows)
+
+                con.execute(f"DELETE FROM {table} WHERE fiscal_year = ? AND quarter = ?",
+                            (fiscal_year, quarter))
+                con.executemany(
+                    f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({placeholders})",
+                    [(fiscal_year, quarter, *row) for row in rows])
+                con.execute(f"INSERT OR REPLACE INTO {loads} VALUES (?, ?, ?, ?)",
+                            (fiscal_year, quarter, source, time.strftime("%Y-%m-%d %H:%M")))
+            loaded_summary.append((kind, quarters))
+
+        total = _rebuild_employers(con)
+        held = _describe_quarters(con.execute(
+            "SELECT fiscal_year, quarter FROM lca_quarters WHERE fiscal_year > 0"))
+        green = _describe_quarters(con.execute(
+            "SELECT fiscal_year, quarter FROM perm_quarters WHERE fiscal_year > 0"))
+        con.commit()
+    finally:
+        con.close()
+
+    for kind, quarters in loaded_summary:
+        this = _describe_quarters(q for q in quarters if q[0]) or "a file with no decision dates"
+        what = "green card filings for " if kind == "perm" else ""
+        print(f"Loaded {what}{this}. {DB_PATH} now holds {total:,} employers"
+              f"{', from ' + held if held else ''}"
+              f"{'; green card filings from ' + green if green else ''}.")
+
+
+def _store_quarters(quarters, source, replace, kind="lca"):
+    """Replace the given quarters of one kind of filing, then rebuild `employers`."""
+    _store_batches([(kind, quarters, source)], replace=replace)
 
 
 # ----------------------------------------------------------- prebuilt table
@@ -672,6 +823,28 @@ PREBUILT_LCA_URL = ("https://github.com/sponsorscan/sponsorscan/releases/downloa
                     "lca-latest/lca.json")
 
 
+MAX_PREBUILT_DECOMPRESSED_BYTES = 256 * 1024 * 1024  # guard against gzip bombs
+
+
+def _safe_prebuilt_filename(name):
+    if not isinstance(name, str) or not name or "/" in name or "\\" in name or name in (".", ".."):
+        raise ValueError(f"invalid prebuilt filename: {name!r}")
+    return name
+
+
+def _gunzip_bounded(data: bytes, limit: int = MAX_PREBUILT_DECOMPRESSED_BYTES) -> bytes:
+    out = bytearray()
+    with gzip.GzipFile(fileobj=io.BytesIO(data)) as gz:
+        while True:
+            chunk = gz.read(1 << 20)
+            if not chunk:
+                break
+            out.extend(chunk)
+            if len(out) > limit:
+                raise ValueError("prebuilt archive exceeds maximum uncompressed size")
+    return bytes(out)
+
+
 def _read_prebuilt(pointer):
     """(quarters, meta) from a prebuilt table, once its checksum matches."""
     if pointer.startswith(("http://", "https://")):
@@ -679,31 +852,50 @@ def _read_prebuilt(pointer):
             r = requests.get(pointer, headers=UA, timeout=60)
             r.raise_for_status()
             meta = r.json()
-            data_url = pointer.rsplit("/", 1)[0] + "/" + meta["file"]
+            if not isinstance(meta, dict):
+                raise ValueError("pointer JSON is not an object")
+            filename = _safe_prebuilt_filename(meta["file"])
+            data_url = pointer.rsplit("/", 1)[0] + "/" + filename
             d = requests.get(data_url, headers=UA, timeout=300)
             d.raise_for_status()
             data = d.content
-        except (requests.RequestException, ValueError, KeyError) as exc:
+        except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
             raise SystemExit(f"Could not download the prebuilt table from {pointer}: "
                              f"{exc}\nNothing was changed. Load a DOL file instead "
                              "(see `load-lca --help`).") from None
     else:
-        meta = json.loads(Path(pointer).read_text(encoding="utf-8"))
-        data = Path(pointer).with_name(meta["file"]).read_bytes()
+        try:
+            meta = json.loads(Path(pointer).read_text(encoding="utf-8"))
+            if not isinstance(meta, dict):
+                raise ValueError("pointer JSON is not an object")
+            filename = _safe_prebuilt_filename(meta["file"])
+            data = Path(pointer).with_name(filename).read_bytes()
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise SystemExit(f"Could not read the prebuilt table from {pointer}: "
+                             f"{exc}\nNothing was changed.") from None
     if hashlib.sha256(data).hexdigest() != meta.get("sha256"):
         raise SystemExit("The prebuilt table's checksum does not match its pointer "
                          f"({pointer}), so the download is incomplete or altered. "
                          "Nothing was changed. Try again, or load a DOL file instead.")
     by_kind = {}  # "lca" or "perm" -> (fiscal_year, quarter) -> rows
-    for line in gzip.decompress(data).decode("utf-8").splitlines():
-        row = json.loads(line)
-        kind = row.get("kind", "lca")  # tables built before PERM had no kind
-        if kind == "lca":
-            for field in ("titles", "states"):
-                row[field] = json.dumps(row[field])
-        by_kind.setdefault(kind, {}).setdefault(
-            (row["fiscal_year"], row["quarter"]), []).append(
-            tuple(row[c] for c in _KIND_COLUMNS[kind][2:]))
+    try:
+        raw_text = _gunzip_bounded(data).decode("utf-8")
+        for line in raw_text.splitlines():
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            kind = row.get("kind", "lca")  # tables built before PERM had no kind
+            if kind not in _KIND_COLUMNS:
+                raise ValueError(f"unknown prebuilt row kind: {kind!r}")
+            if kind == "lca":
+                for field in ("titles", "states"):
+                    row[field] = json.dumps(row[field])
+            by_kind.setdefault(kind, {}).setdefault(
+                (row["fiscal_year"], row["quarter"]), []).append(
+                tuple(row[c] for c in _KIND_COLUMNS[kind][2:]))
+    except (OSError, ValueError, KeyError, TypeError, UnicodeDecodeError) as exc:
+        raise SystemExit(f"Could not parse the prebuilt table ({pointer}): {exc}\n"
+                         "Nothing was changed.") from None
     return by_kind, meta
 
 
@@ -768,10 +960,19 @@ def _describe_quarters(quarters):
 # tested in the environment where this was written. If a provider changes its
 # response shape, this is the first place to look.
 
-_TAG_RE = re.compile(r"<[^>]+>")
+_TAG_RE = re.compile(r"<!--.*?-->|</?[a-zA-Z][a-zA-Z0-9:-]*(?:\s+[^<>]*)?/?>", re.S)
 _BLOCK_RE = re.compile(r"(?i)<\s*(?:br|/p|/div|/li|/tr|/h[1-6])\s*/?>")
+_ESCAPED_HTML_RE = re.compile(r"(?i)&lt;/?(?:p|div|li|ul|ol|br|span|strong|em|b|i|a|h[1-6]|table|tr|td)\b")
 _SPACE_RUN = re.compile(r"[ \t\r\f\v]+")
 _BLANK_RUN = re.compile(r"\n\s*\n+")
+
+
+def _clean_plain_text(raw):
+    """Normalize whitespace in already-plain ATS descriptions without stripping `<`."""
+    if not raw:
+        return ""
+    text = _SPACE_RUN.sub(" ", str(raw).replace("\r\n", "\n").replace("\r", "\n"))
+    return _BLANK_RUN.sub("\n", text).strip()
 
 
 def html_to_text(raw):
@@ -779,13 +980,15 @@ def html_to_text(raw):
 
     Greenhouse serves `content` as HTML inside an escaped JSON string, so a
     posting arrives looking like `&lt;p&gt;We don&#39;t sponsor&lt;/p&gt;`.
-    The filters downstream are word-boundary regexes over prose and need real
-    text. Unescape, turn block tags into newlines so that clause-bounded
-    patterns cannot run across list items, then drop the remaining tags.
+    Unescape first only when escaped HTML tags are present; otherwise strip
+    real HTML tags before unescaping so `&lt;2 years` or `<50ms` never deletes
+    prose up to the next `>`.
     """
     if not raw:
         return ""
-    text = html.unescape(str(raw))
+    text = str(raw)
+    if _ESCAPED_HTML_RE.search(text):
+        text = html.unescape(text)
     text = _BLOCK_RE.sub("\n", text)
     text = _TAG_RE.sub(" ", text)
     text = html.unescape(text)
@@ -808,7 +1011,7 @@ def fetch_greenhouse(slug):
         out.append({
             "job_key": f"greenhouse:{slug}:{j.get('id')}",
             "source": "greenhouse", "title": j.get("title", ""),
-            "location": loc, "url": j.get("absolute_url", ""),
+            "location": loc, "url": safe_http_url(j.get("absolute_url", "")),
             # updated_at moves whenever the employer bulk-edits its board, so
             # a years-old posting would read as new. first_published does not.
             "posted": (j.get("first_published") or j.get("updated_at") or "")[:10],
@@ -823,17 +1026,28 @@ def fetch_lever(slug):
     out = []
     for j in data:
         cats = j.get("categories") or {}
+        all_locs = [str(loc).strip() for loc in (cats.get("allLocations") or []) if str(loc or "").strip()]
+        primary = str(cats.get("location") or "").strip()
+        if all_locs:
+            location = "; ".join(dict.fromkeys(([primary] if primary else []) + all_locs))
+        else:
+            location = primary
+        if str(j.get("workplaceType") or "").strip().lower() == "remote" and "remote" not in location.lower():
+            location = f"{location} (Remote)" if location else "Remote"
+        plain = _clean_plain_text(j.get("descriptionPlain") or "")
+        lists_html = " ".join(
+            str(d.get("text", "")) + " " + str(d.get("content", ""))
+            for d in (j.get("lists") or []) if isinstance(d, dict)
+        )
+        description = "\n".join(part for part in (plain, html_to_text(lists_html)) if part)
         out.append({
             "job_key": f"lever:{slug}:{j.get('id')}",
             "source": "lever", "title": j.get("text", ""),
-            "location": cats.get("location", "") or "",
-            "url": j.get("hostedUrl", ""),
+            "location": location,
+            "url": safe_http_url(j.get("hostedUrl", "")),
             "posted": time.strftime("%Y-%m-%d", time.gmtime((j.get("createdAt") or 0) / 1000))
                       if j.get("createdAt") else "",
-            "description": html_to_text(
-                (j.get("descriptionPlain") or "") + " " +
-                " ".join(str(d.get("text", "")) + " " + str(d.get("content", ""))
-                         for d in (j.get("lists") or []))),
+            "description": description,
         })
     return out
 
@@ -843,13 +1057,27 @@ def fetch_ashby(slug):
     data = _get_json(url)
     out = []
     for j in data.get("jobs", []):
+        places = []
+        primary = str(j.get("location") or "").strip()
+        if primary:
+            places.append(primary)
+        for sec in (j.get("secondaryLocations") or []):
+            if isinstance(sec, dict):
+                sec_loc = str(sec.get("location") or "").strip()
+                if sec_loc:
+                    places.append(sec_loc)
+            elif isinstance(sec, str) and sec.strip():
+                places.append(sec.strip())
+        location = "; ".join(dict.fromkeys(places))
+        if j.get("isRemote") and "remote" not in location.lower():
+            location = f"{location}; Remote" if location else "Remote"
         out.append({
             "job_key": f"ashby:{slug}:{j.get('id')}",
             "source": "ashby", "title": j.get("title", ""),
-            "location": j.get("location", "") or "",
-            "url": j.get("jobUrl", "") or j.get("applyUrl", ""),
+            "location": location,
+            "url": safe_http_url(j.get("jobUrl", "") or j.get("applyUrl", "")),
             "posted": (j.get("publishedAt") or "")[:10],
-            "description": html_to_text(j.get("descriptionPlain", "")),
+            "description": _clean_plain_text(j.get("descriptionPlain", "")),
         })
     return out
 
@@ -862,12 +1090,25 @@ AMAZON_SEARCH = "https://www.amazon.jobs/en/search.json"
 AMAZON_PAGE = 100       # the API's largest page
 AMAZON_MAX_PAGES = 40   # 4,000 postings, newest first, is weeks of tech hiring
 AMAZON_DELAY = 0.3
+_AMAZON_MONTHS = {
+    "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3,
+    "apr": 4, "april": 4, "may": 5, "jun": 6, "june": 6, "jul": 7, "july": 7,
+    "aug": 8, "august": 8, "sep": 9, "sept": 9, "september": 9,
+    "oct": 10, "october": 10, "nov": 11, "november": 11, "dec": 12, "december": 12,
+}
+_AMAZON_DATE_RE = re.compile(r"^([A-Za-z]+)\.?\s+(\d{1,2}),\s*(\d{4})$")
 
 
 def _amazon_date(text):
-    """"November  6, 2026" as 2026-11-06; blank when unreadable."""
+    """"November  6, 2026" or "Nov 6, 2026" as 2026-11-06; blank when unreadable."""
+    m = _AMAZON_DATE_RE.match(" ".join(str(text or "").split()))
+    if not m:
+        return ""
+    month = _AMAZON_MONTHS.get(m.group(1).lower())
+    if not month:
+        return ""
     try:
-        return datetime.strptime(" ".join(str(text or "").split()), "%B %d, %Y").strftime("%Y-%m-%d")
+        return datetime(int(m.group(3)), month, int(m.group(2))).strftime("%Y-%m-%d")
     except ValueError:
         return ""
 
@@ -882,8 +1123,12 @@ def fetch_amazon(slug):
               *(("category[]", category) for category in categories)]
     out, seen = [], set()
     for page in range(AMAZON_MAX_PAGES):
-        r = requests.get(AMAZON_SEARCH, params=params + [("offset", str(page * AMAZON_PAGE))],
-                         headers=UA, timeout=25)
+        for wait in (2, 5, None):
+            r = requests.get(AMAZON_SEARCH, params=params + [("offset", str(page * AMAZON_PAGE))],
+                             headers=UA, timeout=25)
+            if r.status_code != 429 or wait is None:
+                break
+            time.sleep(wait)
         r.raise_for_status()
         jobs = r.json().get("jobs") or []
         fresh = 0
@@ -922,8 +1167,32 @@ EIGHTFOLD_PAGE = 10              # the API's fixed page size
 EIGHTFOLD_MAX_PAGES = 15         # per query: the 150 newest postings
 EIGHTFOLD_DELAY = 0.5
 EIGHTFOLD_BACKOFF = (2, 4, 8, 16, 32)
-_EIGHTFOLD_LEVEL = re.compile(r"\b(?:II|III|IV|V|2|3|4)\b")
+# Require a role/level word before II/III/IV/V/2/3/4/5 so technical terms like
+# "Hyper-V", "Layer 2/3", "Web 3", or "2-Year New Grad" are not skipped.
+_EIGHTFOLD_LEVEL = re.compile(
+    r"(?:"
+    r"\b(?:engineer|scientist|developer|analyst|researcher|architect|designer|"
+    r"manager|consultant|specialist|swe|sde|mle|ic|level|lvl)\s*(?:,|-)?\s*"
+    r"(?:ii|iii|iv|v|2|3|4|5)\b"
+    r")",
+    re.I,
+)
 _HOSTNAME = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+
+
+def _timestamp_to_date(stamp):
+    if stamp in (None, ""):
+        return ""
+    try:
+        value = float(stamp)
+    except (TypeError, ValueError):
+        return ""
+    if value > 1e12:
+        value /= 1000.0
+    try:
+        return datetime.fromtimestamp(value, timezone.utc).strftime("%Y-%m-%d")
+    except (ValueError, OSError, OverflowError):
+        return ""
 
 
 class EightfoldRefused(RuntimeError):
@@ -961,8 +1230,9 @@ def fetch_eightfold(slug):
                     "domain": domain, "start": page * EIGHTFOLD_PAGE, "query": query,
                     "location": "United States", "sort_by": "timestamp"}).get("positions") or []
                 for p in rows:
-                    if p.get("id") not in seen:
-                        seen.add(p.get("id"))
+                    pid = p.get("id")
+                    if pid is not None and pid not in seen:
+                        seen.add(pid)
                         positions.append(p)
                 if len(rows) < EIGHTFOLD_PAGE:
                     break
@@ -972,13 +1242,16 @@ def fetch_eightfold(slug):
             raise
     out = []
     for p in positions:
+        pid = p.get("id")
+        if pid is None:
+            continue
         title = p.get("name") or ""
         if is_senior_title(title) or _EIGHTFOLD_LEVEL.search(title):
             continue
         time.sleep(EIGHTFOLD_DELAY)
         try:
             details = _eightfold_get(host, "position_details", {
-                "position_id": p["id"], "domain": domain, "hl": "en"})
+                "position_id": pid, "domain": domain, "hl": "en"})
         except EightfoldRefused:
             if out:
                 break  # keep what was read; the next fetch picks up the rest
@@ -993,10 +1266,10 @@ def fetch_eightfold(slug):
             url = ""
         stamp = p.get("postedTs") or p.get("creationTs")
         out.append({
-            "job_key": f"eightfold:{host}:{p['id']}", "source": "eightfold", "title": title,
+            "job_key": f"eightfold:{host}:{pid}", "source": "eightfold", "title": title,
             "location": "; ".join(p.get("locations") or []),
             "url": url,
-            "posted": datetime.fromtimestamp(int(stamp), timezone.utc).strftime("%Y-%m-%d") if stamp else "",
+            "posted": _timestamp_to_date(stamp),
             "description": html_to_text(details.get("jobDescription", "")),
         })
     return out
@@ -1068,7 +1341,9 @@ def fetch_workday(slug, max_age_days=WORKDAY_MAX_AGE_DAYS):
     """
     base, _, query = slug.partition("?")
     parts = base.split("/")
-    if len(parts) != 3:
+    if len(parts) != 3 or not all(
+        re.fullmatch(r"[A-Za-z0-9._-]+", part) for part in parts
+    ):
         raise ValueError(f"workday slug must be tenant/wdN/site, got '{slug}'")
     tenant, wd, site = parts
     facets = parse_qs(query)
@@ -1082,11 +1357,30 @@ def fetch_workday(slug, max_age_days=WORKDAY_MAX_AGE_DAYS):
         time.sleep(WORKDAY_DETAIL_DELAY)
         return page
 
+    # Abort remaining detail requests if Workday repeatedly refuses with 429,
+    # instead of spending ~1 hour backing off on every single posting.
+    detail_lock = threading.Lock()
+    refused_details = {"count": 0, "exc": None}
+    stop_details = threading.Event()
+
     def detail(path):
+        if stop_details.is_set():
+            return refused_details["exc"] or RuntimeError("aborted after repeated 429s")
+        if not isinstance(path, str) or not path.startswith("/"):
+            return ValueError(f"invalid Workday externalPath: {path!r}")
         try:
-            return _workday_json(lambda: requests.get(
+            res = _workday_json(lambda: requests.get(
                 f"{api}{path}", headers=UA, timeout=25)).get("jobPostingInfo") or {}
+            with detail_lock:
+                refused_details["count"] = 0
+            return res
         except (requests.RequestException, ValueError) as exc:
+            if _workday_refused(exc):
+                with detail_lock:
+                    refused_details["count"] += 1
+                    refused_details["exc"] = exc
+                    if refused_details["count"] >= 3:
+                        stop_details.set()
             return exc
         finally:
             time.sleep(WORKDAY_DETAIL_DELAY)
@@ -1106,7 +1400,9 @@ def fetch_workday(slug, max_age_days=WORKDAY_MAX_AGE_DAYS):
                 age = workday_age_days(j.get("postedOn"))
                 if age is not None and age > max_age_days:
                     continue
-                recent.setdefault(j.get("externalPath", ""), j)
+                ext_path = j.get("externalPath")
+                if ext_path:
+                    recent.setdefault(ext_path, j)
         details = list(pool.map(detail, recent))
 
     out, last_error = [], None
@@ -1114,15 +1410,19 @@ def fetch_workday(slug, max_age_days=WORKDAY_MAX_AGE_DAYS):
         if isinstance(info, Exception):
             last_error = info
             continue
-        places = [info.get("location") or ""] + list(info.get("additionalLocations") or [])
-        location = "; ".join(p for p in places if p)
+        primary = info.get("location") if isinstance(info.get("location"), str) else ""
+        additional = [p for p in (info.get("additionalLocations") or []) if isinstance(p, str) and p.strip()]
         country = (info.get("country") or {}).get("descriptor")
-        if country:
-            location = f"{location}, {country}" if location else country
+        if primary and country and country.lower() not in primary.lower():
+            primary_with_country = f"{primary}, {country}"
+        else:
+            primary_with_country = primary or (country or "")
+        places = ([primary_with_country] if primary_with_country else []) + additional
+        location = "; ".join(p for p in places if p)
         out.append({
             "job_key": f"workday:{slug}:{info.get('jobReqId') or j.get('externalPath')}",
             "source": "workday", "title": info.get("title") or j.get("title", ""),
-            "location": location, "url": info.get("externalUrl", ""),
+            "location": location, "url": safe_http_url(info.get("externalUrl", "")),
             "posted": (info.get("startDate") or "")[:10],
             "description": html_to_text(info.get("jobDescription", "")),
         })
@@ -1143,13 +1443,11 @@ FETCHERS = {"greenhouse": fetch_greenhouse, "lever": fetch_lever, "ashby": fetch
 
 def cmd_fetch_jobs(args):
     with open(args.companies, encoding="utf-8") as fh:
-        cfg = yaml.safe_load(fh)
+        cfg = yaml.safe_load(fh) or {}
+    if not isinstance(cfg, dict):
+        raise SystemExit(f"{args.companies} must be a YAML mapping with a 'companies:' key.")
 
     con = connect()
-    if args.replace:
-        con.execute("DELETE FROM jobs")
-        con.execute("DELETE FROM fetched_companies")
-        con.execute("DELETE FROM fetch_failures")
     # SpeedyApply feeds were removed: their rows had no posting text, so the
     # citizenship, clearance, degree and experience checks could not run on
     # them. Rows a feed stored before go now, even without --replace.
@@ -1167,6 +1465,11 @@ def cmd_fetch_jobs(args):
     skip = {p.strip() for p in (getattr(args, "skip_providers", None) or "").split(",") if p.strip()}
 
     total, failed, refused_in_a_row, skipped = 0, [], 0, 0
+    attempted, succeeded = 0, 0
+    active_providers = set()
+    active_boards = set()  # (provider, company_norm) configured in selected providers
+    active_failure_keys = set()
+
     for provider, entries in (cfg.get("companies") or {}).items():
         if (only and provider not in only) or provider in skip:
             continue
@@ -1174,6 +1477,7 @@ def cmd_fetch_jobs(args):
         if not fetcher:
             print(f"  ! unknown provider '{provider}', skipping")
             continue
+        active_providers.add(provider)
         for entry in entries or []:
             lca_name = None
             if isinstance(entry, dict):
@@ -1182,6 +1486,13 @@ def cmd_fetch_jobs(args):
                 lca_name = entry.get("lca_name")
             else:
                 slug, display = entry, entry
+            if not slug:
+                print(f"  ! skipping {provider} entry with missing slug: {entry!r}")
+                continue
+            attempted += 1
+            cnorm = norm_employer(display)
+            active_boards.add((provider, cnorm))
+            active_failure_keys.add(f"{provider}/{slug}")
             try:
                 if provider == "workday" and refused_in_a_row >= WORKDAY_REFUSALS_BEFORE_SKIP:
                     skipped += 1
@@ -1203,11 +1514,17 @@ def cmd_fetch_jobs(args):
                 continue
             if provider == "workday":
                 refused_in_a_row = 0
+            succeeded += 1
             rows = [(
-                j["job_key"], j["source"], display, norm_employer(display),
+                j["job_key"], j["source"], display, cnorm,
                 j["title"], j["location"], j["url"], j["posted"],
                 j["description"][:20000], time.strftime("%Y-%m-%d %H:%M"), lca_name,
             ) for j in jobs]
+            # Replace only this board's rows once its fetch succeeded, so a
+            # network outage, Ctrl-C, or --providers filter never wipes good data.
+            if args.replace:
+                con.execute("DELETE FROM jobs WHERE source = ? AND company_norm = ?",
+                            (provider, cnorm))
             con.executemany(
                 "INSERT OR REPLACE INTO jobs (job_key, source, company, company_norm, "
                 "title, location, url, posted, description, fetched_at, lca_name) "
@@ -1219,11 +1536,36 @@ def cmd_fetch_jobs(args):
                         (f"{provider}/{slug}",))
             con.execute(
                 "INSERT OR REPLACE INTO fetched_companies VALUES (?, ?)",
-                (norm_employer(display), time.strftime("%Y-%m-%d %H:%M")))
+                (cnorm, time.strftime("%Y-%m-%d %H:%M")))
             con.commit()
             total += len(rows)
             print(f"  {display:<28} {provider:<11} {len(rows):>4} postings")
             time.sleep(args.delay)
+
+    # After a --replace run with at least one successful fetch, prune jobs and
+    # stale failure rows belonging to boards removed from companies.yaml within
+    # the providers fetched on this run.
+    if args.replace and succeeded > 0:
+        for provider in active_providers:
+            kept_norms = {cn for prov, cn in active_boards if prov == provider}
+            existing_norms = [
+                r[0] for r in con.execute(
+                    "SELECT DISTINCT company_norm FROM jobs WHERE source = ?", (provider,)
+                )
+            ]
+            for old_norm in existing_norms:
+                if old_norm not in kept_norms:
+                    con.execute("DELETE FROM jobs WHERE source = ? AND company_norm = ?",
+                                (provider, old_norm))
+            existing_fails = [
+                r[0] for r in con.execute(
+                    "SELECT board FROM fetch_failures WHERE board LIKE ?", (f"{provider}/%",)
+                )
+            ]
+            for old_board in existing_fails:
+                if old_board not in active_failure_keys:
+                    con.execute("DELETE FROM fetch_failures WHERE board = ?", (old_board,))
+        con.commit()
 
     con.close()
     print(f"\n{total:,} postings stored.")
@@ -1237,6 +1579,9 @@ def cmd_fetch_jobs(args):
             print("  -", f)
         for hint in failure_hints(failed):
             print(hint)
+    if attempted > 0 and succeeded == 0:
+        return 1
+    return 0
 
 
 def failure_hints(errors):
@@ -1274,7 +1619,7 @@ _SLUG_DROP = {"technologies", "technology", "systems", "solutions", "services",
 
 PROBE_URLS = {
     "greenhouse": "https://boards-api.greenhouse.io/v1/boards/{slug}/jobs",
-    "lever": "https://api.lever.co/v0/postings/{slug}?mode=json&limit=1",
+    "lever": "https://api.lever.co/v0/postings/{slug}?mode=json&limit=50",
     "ashby": "https://api.ashbyhq.com/posting-api/job-board/{slug}",
 }
 
@@ -1388,8 +1733,10 @@ def find_workday_board(tenant, name, timeout=12):
             return None, None, 0
 
         words = [t for t in norm_employer(name).split() if t not in _SLUG_DROP]
-        sites = dict.fromkeys(s.format(t=tenant, n="_".join(words))
-                              for s in WORKDAY_SITES[1:])
+        sites = dict.fromkeys(
+            site for s in WORKDAY_SITES[1:]
+            if (site := s.format(t=tenant, n="_".join(words))) and not site.startswith("_")
+        )
         for site in sites:
             status, total = _workday_status(tenant, wd, site, timeout)
             if status == 200:
@@ -1443,7 +1790,8 @@ def _discover_workday(con, candidates, args):
                     transient += 1
                     continue
                 con.execute(
-                    "INSERT OR REPLACE INTO probe_cache VALUES (?,?,?,?,?,?)",
+                    "INSERT OR REPLACE INTO probe_cache "
+                    "(provider, slug, ok, n_jobs, checked_at, resolved) VALUES (?,?,?,?,?,?)",
                     ("workday", tenant, int(ok), n, time.strftime("%Y-%m-%d"), board))
                 con.commit()
                 cached[tenant] = (ok, n, board)
@@ -1564,7 +1912,7 @@ def cmd_discover(args):
                     try:
                         ok, n = fut.result()
                     except Exception:
-                        ok, n = False, 0
+                        ok, n = None, 0
                     done += 1
                     if ok is None:
                         # Not a definitive answer. Left uncached so that the
@@ -1583,6 +1931,7 @@ def cmd_discover(args):
                         print(f"  ...{done:,}/{len(tasks):,}")
             except KeyboardInterrupt:
                 print("\nInterrupted, saving what we have.")
+                pool.shutdown(wait=False, cancel_futures=True)
             finally:
                 con.commit()
     if transient:
@@ -1649,9 +1998,21 @@ def cmd_discover(args):
 ONLY_CITIZENS = r"\bonly\s+(?:u\.?\s?s\.?|united states)\s?(?:citizens?|persons?)\b"
 
 # A restriction stated in the negative is not a restriction: "this position
-# does not require a security clearance", "a clearance is not required".
+# does not require a security clearance", "a clearance is not required",
+# "no clearance needed", "non-ITAR". Phrases like "candidates without an active
+# security clearance will not be considered", "do not possess a security
+# clearance", or "Non-US persons cannot access ITAR" ARE restrictions and must
+# not be skipped.
 _NEGATED_BEFORE = re.compile(
-    r"(?:\b(?:no|not|non|without|never)\b|n't\b)[^.;\n]{0,40}$", re.I)
+    r"(?:"
+    r"\b(?:does not|do not|don't|doesn't|will not|won't|never|not)\s+"
+    r"(?:require|need|involve|subject to|be subject to)\b[^.;\n]{0,30}$"
+    r"|\bwithout\s+(?:needing|requiring)\b[^.;\n]{0,25}$"
+    r"|\bno\s+(?:active\s+|current\s+)?$"
+    r"|\bnon-$"
+    r")",
+    re.I,
+)
 _NEGATED_AFTER = re.compile(
     r"^[^.;\n]{0,25}?\b(?:not|never)\s+(?:be\s+)?(?:required|needed|necessary)\b"
     r"|^[^.;\n]{0,25}?\bis\s+optional\b", re.I)
@@ -1690,6 +2051,7 @@ CLEARANCE_RES = [
     Unnegated(r"\bitar\b"),
     re.compile(r"\b(?:require|requires|required|must)\b[^.;\n]{0,60}"
                r"\bexport[- ]controlled\b", re.I),
+    Unnegated(r"\b(?:top secret|ts/sci|secret clearance)\b"),
 ]
 
 # Phrases that mean you are excluded regardless of anything else. Checked against
@@ -1698,11 +2060,11 @@ DISQUALIFIERS = [
     # Any negation followed by "sponsor" within the same clause. Catches the
     # long tail of phrasings ("do not offer", "does not provide", "unable to",
     # "without", "no sponsorship available", "not now or in the future require")
-    # without needing a pattern per variant. A sentence, a semicolon and a line
-    # break all end the clause, so that an unrelated negation earlier in the
-    # sentence cannot reach the word: "There is no cost to relocate; we sponsor
-    # visas" is not a refusal.
-    r"\b(?:not|no|non|unable|without|cannot|can't|won't|unwilling)\b[^.;\n]{0,60}?sponsor",
+    # without needing a pattern per variant. Sentence boundaries, semicolons,
+    # line breaks, and positive conjunctions ("do not need X and we offer
+    # sponsorship") stop an earlier unrelated negation from reaching "sponsor".
+    r"\b(?:not|no|non|unable|without|cannot|can't|won't|unwilling)\b"
+    r"(?:(?!\band\s+(?:we\s+)?(?:offer|provide|will\s+sponsor|sponsor)\b)[^.;\n]){0,60}?sponsor",
     r"\bmust be (?:a |an )?(?:u\.?\s?s\.?|united states)\s?(?:citizen|person|national)\b",
     r"\b(?:u\.?\s?s\.?|united states)\s?citizenship (?:is )?required\b",
     r"\b(?:u\.?\s?s\.?|united states)\s?(?:citizens?|persons?)\s+only\b",
@@ -1722,7 +2084,8 @@ SENIOR_TITLE = re.compile(
 
 ENTRY_TITLE = re.compile(
     r"\b(intern|internship|new ?grad|new graduate|university grad|recent grad|"
-    r"early career|entry.level|junior|jr\.?|associate|apprentice|i{1,2}\b)\b", re.I)
+    r"early career|entry.level|junior|jr\.?|associate|apprentice|"
+    r"(?:engineer|scientist|developer|analyst)\s+i\b)\b", re.I)
 
 # Wording that marks a posting as early career even when the title also has a
 # senior word, as in "Program Manager Intern". Stricter than ENTRY_TITLE, which
@@ -1762,27 +2125,69 @@ def load_employer_index(con):
     return out
 
 
+_WARNED_NO_RAPIDFUZZ = False
+
+
+def _warn_missing_rapidfuzz():
+    global _WARNED_NO_RAPIDFUZZ
+    if not HAVE_RAPIDFUZZ and not _WARNED_NO_RAPIDFUZZ:
+        _WARNED_NO_RAPIDFUZZ = True
+        print("Note: rapidfuzz is not installed; using slower pure-Python employer matching. "
+              "Run `pip install -r requirements.txt` for faster matching.", file=sys.stderr)
+
+
 def match_employer(company_norm, index, keys, cutoff):
     """The DOL employer a board's company name stands for, as (key, score).
 
-    Every name tied for the best score is a candidate, the exact key included,
-    and the one with the most certified LCAs wins. DOL lists stub filers under
-    bare brand names beside the entity that does the company's real filing:
-    "AMAZON" with 2 certified LCAs next to Amazon.com Services LLC with 92,132.
-    Taking the exact key, or the first fuzzy hit in table order, lands on the
-    stub. Where a brand and its legal name share no words (Instacart files as
-    Maplebear), set `lca_name:` in companies.yaml instead.
+    Matches exact keys first, plus leading-token prefix variants ("openai" ->
+    "openai opco", "meta" -> "meta platforms", "amazon" -> "amazon com services")
+    which work identically with or without rapidfuzz and avoid false subset or
+    reversed-word collisions ("block" != "h r block", "washington university"
+    != "university washington", "scale ai" != "ai").
+
+    When an exact key exists alongside a heavier prefix subsidiary, the exact
+    key wins unless it looks like a tiny DOL stub (< 20 certified LCAs or less
+    than 1/20th of the subsidiary's filings, as with "AMAZON" = 2 next to
+    "AMAZON COM SERVICES" = 92,132). Minor spelling typos still use fuzzy
+    character ratio (rapidfuzz or difflib fallback).
     """
-    candidates = [(company_norm, 100)] if company_norm in index else []
-    if HAVE_RAPIDFUZZ and keys and cutoff > 0:
-        candidates += [(key, int(score)) for key, score, _ in rf_process.extract(
-            company_norm, keys, scorer=rf_fuzz.token_set_ratio,
-            score_cutoff=cutoff, limit=None)]
+    if not company_norm:
+        return None, 0
+    candidates = []
+    if company_norm in index:
+        candidates.append((company_norm, 100))
+    if keys and cutoff > 0:
+        prefix = company_norm + " "
+        if len(company_norm) >= 2:
+            for key in keys:
+                if key.startswith(prefix):
+                    candidates.append((key, 100))
+        if not candidates:
+            if HAVE_RAPIDFUZZ:
+                candidates += [(key, int(score)) for key, score, _ in rf_process.extract(
+                    company_norm, keys, scorer=rf_fuzz.ratio,
+                    score_cutoff=cutoff, limit=None)]
+            else:
+                _warn_missing_rapidfuzz()
+                clen = len(company_norm)
+                ratio_floor = cutoff / 100.0
+                for key in keys:
+                    klen = len(key)
+                    if not klen or min(clen, klen) / max(clen, klen) < ratio_floor:
+                        continue
+                    score = int(difflib.SequenceMatcher(None, company_norm, key).ratio() * 100)
+                    if score >= cutoff:
+                        candidates.append((key, score))
     if not candidates:
         return None, 0
     top = max(score for _, score in candidates)
-    best = max((key for key, score in candidates if score == top),
-               key=lambda k: (index[k].get("certified") or 0, k == company_norm, k))
+    tied = list(dict.fromkeys(key for key, score in candidates if score == top))
+    if company_norm in tied and len(tied) > 1:
+        exact_cert = index[company_norm].get("certified") or 0
+        heaviest_cert = max((index[k].get("certified") or 0) for k in tied)
+        if exact_cert >= 20 and heaviest_cert < exact_cert * 20:
+            return company_norm, top
+    best = max(tied, key=lambda k: (index[k].get("certified") or 0, k == company_norm, k))
     return best, top
 
 
@@ -1833,7 +2238,7 @@ def cmd_report(args):
         raise SystemExit("No LCA data loaded. Run `load-lca` first.")
 
     locs = [s.strip().lower() for s in (args.locations or "").split(",") if s.strip()]
-    results, dropped = [], 0
+    results, dropped, matched_cache = [], 0, {}
 
     for row in con.execute(
             "SELECT company, company_norm, title, location, url, posted, description, source, "
@@ -1851,8 +2256,11 @@ def cmd_report(args):
 
         score, why = 0, []
 
-        key, conf = match_employer(norm_employer(lca_name) if lca_name else cnorm,
-                                   index, keys, args.fuzzy_cutoff)
+        match_name = (norm_employer(lca_name) if lca_name else "") or cnorm
+        if match_name not in matched_cache:
+            matched_cache[match_name] = match_employer(
+                match_name, index, keys, args.fuzzy_cutoff)
+        key, conf = matched_cache[match_name]
         emp = index.get(key) if key else None
         if emp and emp["certified"] > 0:
             score += 40
@@ -1898,7 +2306,7 @@ def cmd_report(args):
         })
 
     con.close()
-    results.sort(key=lambda r: (-r["score"], r["company"]))
+    results.sort(key=lambda r: (-r["score"], (r["company"] or "").lower()))
 
     if args.out:
         with open(args.out, "w", newline="", encoding="utf-8") as fh:
@@ -2155,7 +2563,9 @@ def main():
     dashboard.set_defaults(func=open_dashboard)
 
     args = p.parse_args()
-    args.func(args)
+    result = args.func(args)
+    if isinstance(result, int) and result:
+        raise SystemExit(result)
 
 
 if __name__ == "__main__":

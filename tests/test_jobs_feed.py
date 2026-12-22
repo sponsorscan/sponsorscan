@@ -188,3 +188,20 @@ def test_the_command_writes_the_file(monkeypatch, tmp_path):
     feed = json.loads(out.read_text(encoding="utf-8"))
     assert [j["domain"] for j in feed["jobs"]] == ["acme.com"]
     assert feed["built"].endswith("Z")
+
+
+def test_feed_sanitizes_unsafe_urls_and_caps_future_dates(monkeypatch, tmp_path):
+    con = _db(monkeypatch, tmp_path)
+    con.execute(
+        "INSERT INTO jobs (job_key, source, company, company_norm, title, location, url, "
+        "posted, description, fetched_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        ("evil", "greenhouse", "Acme", "acme", "Software Engineer", "Austin, TX",
+         "javascript:alert(1)", "2026-11-30", "Python", "2026-11-30"),
+    )
+    _job(con, "future", "Software Engineer", posted="2027-06-01")
+    _job(con, "invalid", "Software Engineer", posted="2026-99-99")
+    con.commit()
+    feed = jobs_feed.build(con, TODAY, since_days=None)
+    by_key = {j["title"] + ":" + j["posted"]: j for j in feed["jobs"]}
+    assert by_key["Software Engineer:2026-11-30"]["url"] == ""
+    assert any(j["posted"] == "" for j in feed["jobs"])  # 2026-99-99 rejected as invalid date
