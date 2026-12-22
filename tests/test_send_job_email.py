@@ -199,6 +199,25 @@ def test_oversized_csv_attachment_is_skipped(tmp_path, monkeypatch):
     assert list(msg.iter_attachments()) == []
 
 
+def test_an_email_without_its_csv_does_not_claim_an_attachment(tmp_path, monkeypatch):
+    _credentials(monkeypatch)
+    csv_path = tmp_path / "jobs.csv"
+    csv_path.write_text("company,title,url\n" + "Stripe,SWE,https://jobs.example/1\n"
+                        * (email.MAX_INLINE_JOBS + 2), encoding="utf-8")
+    monkeypatch.setenv("NEW_JOBS_CSV", str(csv_path))
+    monkeypatch.setenv("SPONSORSCAN_DB", str(tmp_path / "absent.db"))
+    sent = []
+    monkeypatch.setattr(email, "send_email", lambda **kw: sent.append(kw))
+
+    assert email.main([]) == 0
+    monkeypatch.setattr(email, "MAX_ATTACHMENT_BYTES", 5)
+    assert email.main([]) == 0
+    for body in ("plain_text", "html_text"):
+        assert "2 additional matches are included in the attached CSV" in sent[0][body]
+        assert "attached CSV" not in sent[1][body]
+        assert "too large to attach" in sent[1][body]
+
+
 def test_corrupt_database_does_not_crash_load_failures(tmp_path):
     bad_db = tmp_path / "corrupt.db"
     bad_db.write_bytes(b"not a sqlite database")

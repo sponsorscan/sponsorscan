@@ -263,11 +263,21 @@ def format_job_text(row: dict[str, str], index: int) -> str:
     return "\n".join(lines)
 
 
+def remaining_note(remaining: int, attached: bool) -> str:
+    """Where to find the matches that the message itself does not list."""
+    matches = f"{remaining} additional match{'es' if remaining != 1 else ''}"
+    if attached:
+        return f"{matches} are included in the attached CSV."
+    return (f"{matches} are not shown. The CSV was too large to attach, so open "
+            "it where sponsorscan ran.")
+
+
 def build_plain_text(
     rows: list[dict[str, str]],
     profile_name: str,
     report_hours: str,
     failures: Iterable[tuple[str, str]] = (),
+    attached: bool = True,
 ) -> str:
     count = len(rows)
 
@@ -285,10 +295,7 @@ def build_plain_text(
 
     remaining = count - MAX_INLINE_JOBS
     if remaining > 0:
-        lines.append(
-            f"{remaining} additional match{'es' if remaining != 1 else ''} "
-            "are included in the attached CSV."
-        )
+        lines.append(remaining_note(remaining, attached))
         lines.append("")
 
     failures = list(failures)
@@ -317,6 +324,7 @@ def build_html(
     profile_name: str,
     report_hours: str,
     failures: Iterable[tuple[str, str]] = (),
+    attached: bool = True,
 ) -> str:
     import html
 
@@ -379,8 +387,7 @@ def build_html(
 
     remaining = len(rows) - MAX_INLINE_JOBS
     extra = (
-        f"<p>{remaining} additional match"
-        f"{'es' if remaining != 1 else ''} are included in the attached CSV.</p>"
+        f"<p>{html.escape(remaining_note(remaining, attached))}</p>"
         if remaining > 0
         else ""
     )
@@ -408,9 +415,14 @@ def build_html(
 """
 
 
+def fits_attachment(path: Path) -> bool:
+    """Whether the CSV is small enough for Gmail to accept."""
+    return path.stat().st_size <= MAX_ATTACHMENT_BYTES
+
+
 def attach_csv(message: EmailMessage, path: Path) -> bool:
     """Attach the CSV if it fits within Gmail's attachment limit."""
-    if path.stat().st_size > MAX_ATTACHMENT_BYTES:
+    if not fits_attachment(path):
         return False
     mime_type, _ = mimetypes.guess_type(path.name)
     if mime_type:
@@ -513,8 +525,9 @@ def main(argv=None) -> int:
 
         failures = load_failures(
             Path(os.getenv("SPONSORSCAN_DB", DEFAULT_DB)).expanduser())
-        plain_text = build_plain_text(rows, profile_name, report_hours, failures)
-        html_text = build_html(rows, profile_name, report_hours, failures)
+        attached = fits_attachment(csv_path)
+        plain_text = build_plain_text(rows, profile_name, report_hours, failures, attached)
+        html_text = build_html(rows, profile_name, report_hours, failures, attached)
 
         send_email(
             sender=sender,
