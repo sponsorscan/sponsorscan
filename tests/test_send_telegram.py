@@ -109,3 +109,89 @@ def test_missing_token_is_a_clear_failure(monkeypatch, capsys):
     monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
     assert telegram.main(["--check"]) == 1
     assert "TELEGRAM_BOT_TOKEN" in capsys.readouterr().err
+
+
+def test_safe_link_rejects_malformed_and_oversized_urls():
+    assert telegram.safe_link("https://") == ""
+    assert telegram.safe_link("https://jobs.example/a b") == ""
+    assert telegram.safe_link("https://jobs.example/" + "a" * 2100) == ""
+    assert telegram.safe_link("https://jobs.example/ok") == "https://jobs.example/ok"
+
+
+def test_one_malformed_url_does_not_stop_the_alert():
+    rows = [{"company": "Bad", "title": "Broken link", "url": "https://[bad/job"},
+            {"company": "Good", "title": "SWE", "url": "https://jobs.example/1"}]
+    message = "\n".join(telegram.build_messages(rows, "Me", "48", []))
+    assert "<b>Broken link</b>" in message and "[bad" not in message
+    assert 'href="https://jobs.example/1"' in message
+
+
+def test_single_huge_job_block_stays_under_telegram_limit():
+    rows = [{
+        "company": "A" * 500,
+        "title": "B" * 2000,
+        "location": "City, ST; " * 500,
+        "url": "https://jobs.example/" + "p" * 1800,
+    }]
+    messages = telegram.build_messages(rows, "N" * 500, "48", [])
+    assert all(len(m) <= telegram.MAX_MESSAGE for m in messages)
+
+
+def test_call_redacts_token_on_network_error_and_retries_429(monkeypatch):
+    import requests
+
+    monkeypatch.setattr(telegram.time, "sleep", lambda _s: None)
+
+    def fail_net(url, **_kw):
+        raise requests.ConnectionError(f"failed connecting to {url}")
+
+    monkeypatch.setattr(requests, "post", fail_net)
+    with pytest.raises(telegram.TelegramError) as exc:
+        telegram.call(TOKEN, "getMe", attempts=2)
+    assert TOKEN not in str(exc.value)
+
+    class FakeResp:
+        def __init__(self, status_code, body):
+            self.status_code, self._body = status_code, body
+
+        def json(self):
+            return self._body
+
+    responses = iter([
+        FakeResp(429, {"ok": False, "parameters": {"retry_after": "2"}, "description": "Too Many"}),
+        FakeResp(502, {"ok": False, "description": "Bad Gateway"}),
+        FakeResp(200, {"ok": True, "result": {"username": "sponsorscan_bot"}}),
+    ])
+    monkeypatch.setattr(requests, "post", lambda _url, **_kw: next(responses))
+    assert telegram.call(TOKEN, "getMe", attempts=3) == {"username": "sponsorscan_bot"}
+
+
+def test_call_handles_non_numeric_retry_after_and_invalid_token(monkeypatch):
+    import requests
+
+    with pytest.raises(telegram.TelegramError) as bad:
+        telegram.call("bad/token?x=1", "getMe")
+    assert "bad/token" not in str(bad.value)
+
+    class FakeResp:
+        status_code = 429
+
+        def json(self):
+            return {"ok": False, "parameters": {"retry_after": "soon"}, "description": "slow down"}
+
+    monkeypatch.setattr(requests, "post", lambda _url, **_kw: FakeResp())
+    with pytest.raises(telegram.TelegramError, match="slow down"):
+        telegram.call(TOKEN, "getMe", attempts=2)
+
+
+def test_corrupt_database_does_not_crash_telegram_load_failures(tmp_path):
+    bad_db = tmp_path / "corrupt.db"
+    bad_db.write_bytes(b"corrupt")
+    assert telegram.load_failures(bad_db) == []
+
+
+def test_test_mode_sends_one_short_message(fake, capsys):
+    assert telegram.main(["--test"]) == 0
+    assert len(fake.calls) == 1
+    assert fake.calls[0][0] == "sendMessage"
+    assert "Sent a test message" in capsys.readouterr().out

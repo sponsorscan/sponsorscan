@@ -169,7 +169,7 @@ def test_existing_tab_grows_to_fit_but_never_shrinks():
 
 # ------------------------------------------------------------------ the sync
 
-def test_sync_creates_clears_and_writes_each_tab():
+def test_sync_creates_writes_and_clears_trailing_rows():
     service = FakeService(tabs=[{"sheetId": 1, "title": "All Matches 48h",
                                  "gridProperties": {"rowCount": 1000, "columnCount": 26}}])
     tabs = [("All Matches 48h", [["company"], ["Stripe"]]),
@@ -181,16 +181,17 @@ def test_sync_creates_clears_and_writes_each_tab():
     kinds = [next(iter(r)) for r in structure["body"]["requests"]]
     assert kinds == ["updateSheetProperties", "addSheet"]
 
-    [cleared] = service.calls("batchClear")
-    assert cleared["body"]["ranges"] == ["'All Matches 48h'", "'New Jobs 48h'"]
-
     [written] = service.calls("values.batchUpdate")
     assert written["body"]["valueInputOption"] == "RAW"
     assert [d["range"] for d in written["body"]["data"]] == [
         "'All Matches 48h'!A1", "'New Jobs 48h'!A1"]
 
+    [cleared] = service.calls("batchClear")
+    assert "'All Matches 48h'!A3:Z1000" in cleared["body"]["ranges"]
+    assert "'All Matches 48h'!B1:Z2" in cleared["body"]["ranges"]
+
     order = [name for name, _ in service.log]
-    assert order.index("batchClear") < order.index("values.batchUpdate")
+    assert order.index("values.batchUpdate") < order.index("batchClear")
 
 
 def test_check_writes_no_cells(tmp_path, capsys):
@@ -278,3 +279,110 @@ def test_main_syncs_both_reports(monkeypatch, tmp_path, capsys):
 
     assert sheet.main([]) == 0
     assert "'All Matches 48h' 2 rows, 'New Jobs 48h' 0 rows" in capsys.readouterr().out
+
+
+def test_truncated_private_key_never_leaks_to_stderr(monkeypatch, capsys):
+    secret = "-----BEGIN PRIVATE KEY-----\nSUPER_SECRET_KEY_MATERIAL\n-----END PRIVATE KEY-----"
+    # Missing opening '{', with newlines and >4096 chars so Path.is_file() would raise OSError.
+    malformed = '"type": "service_account", "private_key": "' + secret + '" ' + ("x" * 5000)
+    monkeypatch.setenv("GOOGLE_SERVICE_ACCOUNT_JSON", malformed)
+    monkeypatch.setenv("GOOGLE_SPREADSHEET_ID", SHEET_ID)
+    assert sheet.main(["--check"]) == 1
+    err = capsys.readouterr().err
+    assert "neither JSON" in err
+    assert "SUPER_SECRET_KEY_MATERIAL" not in err
+
+
+def test_quoted_key_file_path_is_accepted(tmp_path):
+    path = tmp_path / "key.json"
+    path.write_text(json.dumps(KEY), encoding="utf-8")
+    assert sheet.load_service_account_info(f'"{path}"')["client_email"] == KEY["client_email"]
+
+
+def test_long_numeric_ids_overflow_and_huge_cells_stay_safe():
+    long_id = "12345678901234567890"
+    assert sheet.to_cell(long_id) == long_id
+    huge_decimal = "9" * 400 + ".5"
+    assert sheet.to_cell(huge_decimal) == huge_decimal
+    huge_text = "a" * (sheet.MAX_CELL_CHARS + 500)
+    truncated = sheet.to_cell(huge_text)
+    assert len(truncated) == sheet.MAX_CELL_CHARS
+    assert truncated.endswith("...")
+
+
+def test_sync_preserves_sheet_when_write_fails():
+    service = FakeService(tabs=[{"sheetId": 1, "title": "All Matches 48h",
+                                 "gridProperties": {"rowCount": 100, "columnCount": 5}}])
+
+    def fail_write(**_kw):
+        class FailingCall:
+            def execute(self):
+                raise http_error(400, b"bad payload")
+        return FailingCall()
+
+    orig_values = service.values
+
+    def values_with_fail():
+        ns = orig_values()
+        ns.batchUpdate = fail_write
+        return ns
+
+    service.values = values_with_fail
+    with pytest.raises(Exception, match="400"):
+        sheet.sync(service, SHEET_ID, [("All Matches 48h", [["company"], ["Stripe"]])])
+    assert service.calls("batchClear") == []
+
+
+def test_a_request_that_keeps_failing_raises_after_its_last_attempt(monkeypatch):
+    monkeypatch.setattr(sheet.time, "sleep", lambda _s: None)
+
+    class Failing:
+        def __init__(self, status):
+            self.status, self.tries = status, 0
+
+        def execute(self):
+            self.tries += 1
+            raise http_error(self.status, b"")
+
+    for status, tries in ((503, 4), (403, 1)):
+        request = Failing(status)
+        with pytest.raises(Exception) as failure:
+            sheet._execute(request)
+        assert failure.value.resp.status == status
+        assert request.tries == tries
+
+
+def test_sync_retries_transient_429_and_chunks_large_tabs(monkeypatch):
+    monkeypatch.setattr(sheet.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(sheet, "SYNC_CHUNK_ROWS", 2)
+    service = FakeService(tabs=[{"sheetId": 1, "title": "All",
+                                 "gridProperties": {"rowCount": 10, "columnCount": 2}}])
+    attempts = {"count": 0}
+    orig_values = service.values
+
+    def flaky_values():
+        ns = orig_values()
+        orig_update = ns.batchUpdate
+
+        def update(**kw):
+            call = orig_update(**kw)
+            orig_exec = call.execute
+
+            def exec_with_retry():
+                attempts["count"] += 1
+                if attempts["count"] == 1:
+                    raise http_error(429, b"rate limit")
+                return orig_exec()
+
+            call.execute = exec_with_retry
+            return call
+
+        ns.batchUpdate = update
+        return ns
+
+    service.values = flaky_values
+    rows = [["company"], ["A"], ["B"], ["C"], ["D"]]
+    sheet.sync(service, SHEET_ID, [("All", rows)])
+    updates = service.calls("values.batchUpdate")
+    assert len(updates) == 3  # 5 rows chunked into 2 + 2 + 1
+    assert [u["body"]["data"][0]["range"] for u in updates] == ["'All'!A1", "'All'!A3", "'All'!A5"]
