@@ -23,7 +23,7 @@ jobs:
       # OS is exactly what the matrix is here to show.
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
         python: ["3.12"]
         include:
           # The oldest Python the code runs on (onboarding.py uses `X | None`

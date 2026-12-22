@@ -49,7 +49,7 @@ GitHub's security scanner; its findings show under Security > Code scanning.
 
 PRs are squash-merged, so the PR title becomes the one commit on `main` and the
 PR body becomes its message. Commits inside the branch can be as small and
-messy as you like. The Tests workflow runs both suites on Linux, macOS and
+messy as you like. The Tests workflow runs both suites on Linux and
 Windows for every PR and must pass before merging.
 
 Labels are applied for you, so there is no need to set them by hand:

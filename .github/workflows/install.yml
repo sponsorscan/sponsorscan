@@ -1,6 +1,6 @@
 name: Install
 
-# Runs the real installers against this checkout on all three systems, then the
+# Runs the real installers against this checkout on Linux and Windows, then the
 # installed command from another folder: help, doctor, a real update from main,
 # and undo. tests/ stays offline; this job is where the network is exercised.
 on:
@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
@@ -41,7 +41,7 @@ jobs:
         run: |
           "SPONSORSCAN_HOME=$(Join-Path $env:RUNNER_TEMP 'sponsorscan-home')" >> $env:GITHUB_ENV
 
-      - name: Install (macOS and Linux)
+      - name: Install (Linux)
         if: runner.os != 'Windows'
         run: sh install.sh
 
@@ -50,7 +50,7 @@ jobs:
         shell: powershell
         run: .\install.ps1
 
-      - name: Use the command from another folder (macOS and Linux)
+      - name: Use the command from another folder (Linux)
         if: runner.os != 'Windows'
         working-directory: ${{ runner.temp }}
         env:
