@@ -580,6 +580,94 @@ def test_fetch_jobs_can_take_or_leave_providers(monkeypatch, tmp_path, only, ski
     assert calls == fetched
 
 
+# ----------------------------------------------------- fetch-jobs --replace
+
+@pytest.fixture
+def replace_fetch(monkeypatch, tmp_path):
+    """fetch(yaml, boards, **flags) runs fetch-jobs --replace. boards maps
+    "provider/slug" to posting IDs, or to an exception. Returns stored job keys."""
+    import argparse
+    import sqlite3
+    monkeypatch.setattr(ss, "DB_PATH", str(tmp_path / "t.db"))
+
+    def fetch(companies, boards, providers=None, skip=None):
+        def fetcher(provider):
+            def read(slug, max_age_days=None):
+                found = boards[f"{provider}/{slug}"]
+                if isinstance(found, Exception):
+                    raise found
+                return [{"job_key": f"{provider}:{slug}:{i}", "source": provider, "title": "Engineer",
+                         "location": "", "url": "", "posted": "", "description": ""} for i in found]
+            return read
+        monkeypatch.setattr(ss, "FETCHERS", {p: fetcher(p) for p in ("greenhouse", "workday")})
+        path = tmp_path / "companies.yaml"
+        path.write_text(companies, encoding="utf-8")
+        ss.cmd_fetch_jobs(argparse.Namespace(companies=str(path), replace=True, delay=0,
+                                             workday_days=2, providers=providers, skip_providers=skip))
+        con = sqlite3.connect(tmp_path / "t.db")
+        keys = {row[0] for row in con.execute("SELECT job_key FROM jobs")}
+        fetch.failures = {row[0] for row in con.execute("SELECT board FROM fetch_failures")}
+        con.close()
+        return keys
+    return fetch
+
+
+ACME_AND_GLOBEX = ("companies:\n  greenhouse:\n    - {slug: acme, name: Acme}\n"
+                   "  workday:\n    - {slug: globex, name: Globex}\n")
+
+
+def test_replace_clears_only_the_providers_fetched(replace_fetch):
+    replace_fetch(ACME_AND_GLOBEX, {"greenhouse/acme": [1], "workday/globex": [1]})
+    assert replace_fetch(ACME_AND_GLOBEX, {"workday/globex": [2]}, providers="workday") == {
+        "greenhouse:acme:1", "workday:globex:2"}
+    assert replace_fetch(ACME_AND_GLOBEX, {"greenhouse/acme": [3]}, skip="workday") == {
+        "greenhouse:acme:3", "workday:globex:2"}
+
+
+def test_replace_keeps_the_postings_of_a_board_that_fails(replace_fetch):
+    replace_fetch(ACME_AND_GLOBEX, {"greenhouse/acme": [1], "workday/globex": [1]})
+    assert replace_fetch(ACME_AND_GLOBEX, {"greenhouse/acme": [2],
+                                           "workday/globex": ss.WorkdayTooSlow("too slow")}) == {
+        "greenhouse:acme:2", "workday:globex:1"}
+    assert replace_fetch.failures == {"workday/globex"}
+
+
+def test_replace_forgets_employers_removed_from_the_list(replace_fetch):
+    replace_fetch(ACME_AND_GLOBEX, {"greenhouse/acme": [1], "workday/globex": _refusal()})
+    only_acme = "companies:\n  greenhouse:\n    - {slug: initech, name: Initech}\n"
+    assert replace_fetch(only_acme, {"greenhouse/initech": [1]}) == {"greenhouse:initech:1"}
+    assert replace_fetch.failures == set()
+
+
+def test_replace_waits_for_all_of_an_employers_boards(replace_fetch):
+    two = ("companies:\n  greenhouse:\n    - {slug: acme, name: Acme}\n"
+           "    - {slug: acmelabs, name: Acme}\n")
+    replace_fetch(two, {"greenhouse/acme": [1], "greenhouse/acmelabs": [1]})
+    assert replace_fetch(two, {"greenhouse/acme": [2], "greenhouse/acmelabs": _refusal()}) >= {
+        "greenhouse:acme:2", "greenhouse:acmelabs:1"}
+    assert replace_fetch(two, {"greenhouse/acme": [3], "greenhouse/acmelabs": [3]}) == {
+        "greenhouse:acme:3", "greenhouse:acmelabs:3"}
+
+
+@pytest.mark.parametrize("slow", ["post", "get"])
+def test_a_workday_board_past_its_time_limit_fails(monkeypatch, slow):
+    clock = [0.0]
+    fake = _FakeWorkday(["Posted Today"] * 200)
+    _install(monkeypatch, fake)
+    monkeypatch.setattr(ss.time, "monotonic", lambda: clock[0])
+    answer, calls = getattr(fake, slow), []
+
+    def slowly(*args, **kwargs):
+        calls.append(1)
+        clock[0] += 200
+        return answer(*args, **kwargs)
+
+    monkeypatch.setattr(requests, slow, slowly)
+    with pytest.raises(ss.WorkdayTooSlow, match="10 minutes"):
+        ss.fetch_workday("acme/wd5/Ext", max_age_days=3)
+    assert len(calls) < 6, "no more requests once the limit has passed"
+
+
 # --------------------------------------------------------- senior titles
 
 @pytest.mark.parametrize("title, senior", [
@@ -832,6 +920,9 @@ FORMULA_TITLE = '=HYPERLINK("https://x.example/?"&A2,"Software Engineer")'
     ("@Acme", "'@Acme"),
     ("\tTabbed", "'\tTabbed"),
     ("\rReturned", "'\rReturned"),
+    ("\nNewline", "'\nNewline"),
+    (" =CMD|' /C calc'!A0", "' =CMD|' /C calc'!A0"),
+    ("  +1", "'  +1"),
     ("Software Engineer", "Software Engineer"),
     ("Engineer - Platform", "Engineer - Platform"),
     (97, 97),

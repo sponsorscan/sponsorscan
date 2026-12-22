@@ -128,3 +128,13 @@ def test_update_command_says_when_already_current(home, monkeypatch, capsys):
     monkeypatch.setattr(updater, "latest_commit", lambda: OLD)
     assert updater.main(["check", "--force"]) == 0
     assert "up to date" in capsys.readouterr().out
+
+
+def test_windows_uninstall_reads_home_from_env_not_quoted_interpolation():
+    from pathlib import Path
+
+    cmd = (Path(__file__).resolve().parent.parent / "installer" / "sponsorscan.cmd").read_text(
+        encoding="utf-8"
+    )
+    assert "'%SPONSORSCAN_HOME%" not in cmd
+    assert "$env:SPONSORSCAN_HOME" in cmd

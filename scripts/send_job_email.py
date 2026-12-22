@@ -58,9 +58,11 @@ import smtplib
 import sqlite3
 import ssl
 import sys
+from contextlib import contextmanager
 from email.message import EmailMessage
 from pathlib import Path
 from typing import Iterable
+from urllib.parse import urlsplit
 
 
 DEFAULT_CSV = "new_jobs_48h.csv"
@@ -68,6 +70,8 @@ DEFAULT_DB = "sponsorscan.db"
 DEFAULT_SMTP_HOST = "smtp.gmail.com"
 DEFAULT_SMTP_PORT = 465
 MAX_INLINE_JOBS = 20
+# 18 MB raw stays safely under Gmail's 25 MB limit after base64 encoding.
+MAX_ATTACHMENT_BYTES = 18 * 1024 * 1024
 
 
 class EmailConfigurationError(ValueError):
@@ -123,6 +127,21 @@ def explain_smtp_error(exc: Exception, sender: str) -> str:
     return f"{type(exc).__name__}: {exc}"
 
 
+@contextmanager
+def _smtp_client(smtp_host: str, smtp_port: int):
+    """Connect over implicit TLS on port 465, or STARTTLS on other ports (e.g. 587)."""
+    context = ssl.create_default_context()
+    if smtp_port == 465:
+        with smtplib.SMTP_SSL(smtp_host, smtp_port, context=context, timeout=30) as smtp:
+            yield smtp
+    else:
+        with smtplib.SMTP(smtp_host, smtp_port, timeout=30) as smtp:
+            smtp.ehlo()
+            smtp.starttls(context=context)
+            smtp.ehlo()
+            yield smtp
+
+
 def verify_login(
     sender: str,
     app_password: str,
@@ -130,8 +149,7 @@ def verify_login(
     smtp_port: int,
 ) -> None:
     """Log in and disconnect, sending nothing."""
-    context = ssl.create_default_context()
-    with smtplib.SMTP_SSL(smtp_host, smtp_port, context=context, timeout=30) as smtp:
+    with _smtp_client(smtp_host, smtp_port) as smtp:
         smtp.login(sender, app_password)
 
 
@@ -160,14 +178,29 @@ def load_failures(db_path: Path) -> list[tuple[str, str]]:
     """Boards the last fetch-jobs run could not read, as (board, error)."""
     if not db_path.exists():
         return []
-    con = sqlite3.connect(db_path)
+    try:
+        con = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
+    except sqlite3.Error:
+        return []
     try:
         return [tuple(row) for row in con.execute(
             "SELECT board, error FROM fetch_failures ORDER BY board")]
-    except sqlite3.OperationalError:
-        return []  # a database from before failures were recorded
+    except sqlite3.Error:
+        return []  # a database from before failures were recorded, or unreadable
     finally:
         con.close()
+
+
+def safe_url(url: str) -> str:
+    """Allow only http/https URLs with a hostname and no whitespace or control chars."""
+    url = (url or "").strip()
+    if not url or any(ch.isspace() or ord(ch) < 32 for ch in url):
+        return ""
+    try:
+        parsed = urlsplit(url)
+    except ValueError:  # such as an unclosed "[" in the host
+        return ""
+    return url if parsed.scheme in ("http", "https") and parsed.hostname else ""
 
 
 def failure_hints(failures: list[tuple[str, str]]) -> list[str]:
@@ -208,7 +241,7 @@ def format_job_text(row: dict[str, str], index: int) -> str:
         ("application_priority", "priority", "recommendation"),
     )
     score = first_present(row, ("combined_score", "score"))
-    url = first_present(row, ("url", "apply_url", "job_url"))
+    url = safe_url(first_present(row, ("url", "apply_url", "job_url")))
     posted = first_present(row, ("posted", "posted_at", "date_posted"))
 
     heading_parts = [part for part in (company, title) if part]
@@ -230,11 +263,21 @@ def format_job_text(row: dict[str, str], index: int) -> str:
     return "\n".join(lines)
 
 
+def remaining_note(remaining: int, attached: bool) -> str:
+    """Where to find the matches that the message itself does not list."""
+    matches = f"{remaining} additional match{'es' if remaining != 1 else ''}"
+    if attached:
+        return f"{matches} are included in the attached CSV."
+    return (f"{matches} are not shown. The CSV was too large to attach, so open "
+            "it where sponsorscan ran.")
+
+
 def build_plain_text(
     rows: list[dict[str, str]],
     profile_name: str,
     report_hours: str,
     failures: Iterable[tuple[str, str]] = (),
+    attached: bool = True,
 ) -> str:
     count = len(rows)
 
@@ -252,10 +295,7 @@ def build_plain_text(
 
     remaining = count - MAX_INLINE_JOBS
     if remaining > 0:
-        lines.append(
-            f"{remaining} additional match{'es' if remaining != 1 else ''} "
-            "are included in the attached CSV."
-        )
+        lines.append(remaining_note(remaining, attached))
         lines.append("")
 
     failures = list(failures)
@@ -284,6 +324,7 @@ def build_html(
     profile_name: str,
     report_hours: str,
     failures: Iterable[tuple[str, str]] = (),
+    attached: bool = True,
 ) -> str:
     import html
 
@@ -300,7 +341,7 @@ def build_html(
             )
         )
         score = html.escape(first_present(row, ("combined_score", "score")))
-        url = first_present(row, ("url", "apply_url", "job_url"))
+        url = safe_url(first_present(row, ("url", "apply_url", "job_url")))
 
         heading = " — ".join(part for part in (company, title) if part)
         if not heading:
@@ -317,8 +358,8 @@ def build_html(
         meta_html = "<br>".join(metadata)
 
         if url:
-            safe_url = html.escape(url, quote=True)
-            link_html = f'<br><a href="{safe_url}">View posting</a>'
+            escaped_url = html.escape(url, quote=True)
+            link_html = f'<br><a href="{escaped_url}">View posting</a>'
         else:
             link_html = ""
 
@@ -346,8 +387,7 @@ def build_html(
 
     remaining = len(rows) - MAX_INLINE_JOBS
     extra = (
-        f"<p>{remaining} additional match"
-        f"{'es' if remaining != 1 else ''} are included in the attached CSV.</p>"
+        f"<p>{html.escape(remaining_note(remaining, attached))}</p>"
         if remaining > 0
         else ""
     )
@@ -375,7 +415,15 @@ def build_html(
 """
 
 
-def attach_csv(message: EmailMessage, path: Path) -> None:
+def fits_attachment(path: Path) -> bool:
+    """Whether the CSV is small enough for Gmail to accept."""
+    return path.stat().st_size <= MAX_ATTACHMENT_BYTES
+
+
+def attach_csv(message: EmailMessage, path: Path) -> bool:
+    """Attach the CSV if it fits within Gmail's attachment limit."""
+    if not fits_attachment(path):
+        return False
     mime_type, _ = mimetypes.guess_type(path.name)
     if mime_type:
         maintype, subtype = mime_type.split("/", 1)
@@ -388,6 +436,7 @@ def attach_csv(message: EmailMessage, path: Path) -> None:
         subtype=subtype,
         filename=path.name,
     )
+    return True
 
 
 def send_email(
@@ -410,14 +459,7 @@ def send_email(
     message.add_alternative(html_text, subtype="html")
     attach_csv(message, attachment)
 
-    context = ssl.create_default_context()
-
-    with smtplib.SMTP_SSL(
-        smtp_host,
-        smtp_port,
-        context=context,
-        timeout=30,
-    ) as smtp:
+    with _smtp_client(smtp_host, smtp_port) as smtp:
         smtp.login(sender, app_password)
         smtp.send_message(message)
 
@@ -437,10 +479,16 @@ def main(argv=None) -> int:
 
     try:
         sender = require_env("GMAIL_ADDRESS")
-        app_password = normalize_app_password(require_env("GMAIL_APP_PASSWORD"))
-        problem = app_password_problem(app_password, sender)
-        if problem:
-            raise EmailConfigurationError(problem)
+        smtp_host = os.getenv("SMTP_HOST", DEFAULT_SMTP_HOST).strip() or DEFAULT_SMTP_HOST
+        smtp_port = int(os.getenv("SMTP_PORT", str(DEFAULT_SMTP_PORT)))
+        raw_password = require_env("GMAIL_APP_PASSWORD")
+        if smtp_host.lower() == DEFAULT_SMTP_HOST:
+            app_password = normalize_app_password(raw_password)
+            problem = app_password_problem(app_password, sender)
+            if problem:
+                raise EmailConfigurationError(problem)
+        else:
+            app_password = raw_password
         recipient = require_env("NOTIFICATION_EMAIL")
 
         csv_path = Path(os.getenv("NEW_JOBS_CSV", DEFAULT_CSV)).expanduser()
@@ -453,8 +501,6 @@ def main(argv=None) -> int:
             "EMAIL_SUBJECT_PREFIX",
             "sponsorscan",
         ).strip() or "sponsorscan"
-        smtp_host = os.getenv("SMTP_HOST", DEFAULT_SMTP_HOST).strip()
-        smtp_port = int(os.getenv("SMTP_PORT", str(DEFAULT_SMTP_PORT)))
 
         if args.check:
             verify_login(sender, app_password, smtp_host, smtp_port)
@@ -479,8 +525,9 @@ def main(argv=None) -> int:
 
         failures = load_failures(
             Path(os.getenv("SPONSORSCAN_DB", DEFAULT_DB)).expanduser())
-        plain_text = build_plain_text(rows, profile_name, report_hours, failures)
-        html_text = build_html(rows, profile_name, report_hours, failures)
+        attached = fits_attachment(csv_path)
+        plain_text = build_plain_text(rows, profile_name, report_hours, failures, attached)
+        html_text = build_html(rows, profile_name, report_hours, failures, attached)
 
         send_email(
             sender=sender,
@@ -509,6 +556,8 @@ def main(argv=None) -> int:
         FileNotFoundError,
         ValueError,
         OSError,
+        csv.Error,
+        sqlite3.Error,
     ) as exc:
         print(f"Email notification failed: {exc}", file=sys.stderr)
         return 1

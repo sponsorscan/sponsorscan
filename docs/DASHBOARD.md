@@ -111,6 +111,11 @@ Open the menu under your name at the top right and choose Light, Dark or System.
 The dashboard follows the system setting until you choose, then remembers your
 choice.
 
+On Matches, the three summary boxes are glass over the sky, bent slightly at the
+edge. In Chrome and Edge, the menu under your name is frosted glass too. With
+"reduce transparency" turned on in your system's accessibility settings, or a
+high-contrast mode, they are plain cards and a solid menu instead.
+
 ## Company logos
 
 Logos are fetched once from each company's own site, using its `domain:` in
@@ -159,9 +164,15 @@ profile starts a separate application view, though old records remain stored.
   postings from the internet.
 - **Fetch jobs** runs the existing collector in the background. **Load employer
   history** updates the prebuilt LCA data. Only one update runs at a time.
-- Updates are staged separately. A failed update or a fetch where no board
-  succeeds leaves the previous database intact. Partial board failures are
-  reported, and the published feed can then be incomplete.
+- A fetch reads every board except Workday's first, and their matches appear when
+  that part is done, usually within about 10 minutes. Workday follows. It is much
+  slower, from half an hour to a few hours, so each employer's jobs are saved as
+  it finishes and Matches refreshes about once a minute. The status shows how many
+  boards are done. Each Workday board has a 10-minute time limit.
+- Fetched jobs are saved employer by employer. A board that fails, or takes too
+  long, keeps its earlier jobs and is reported, and stopping a fetch loses nothing
+  already saved. On a first fetch, timed-out boards have no earlier jobs to show until a later successful fetch. The employer history is staged separately, so a failed load
+  leaves the previous data intact.
 - Saved applications keep their own job snapshots. Changing the feed or the
   report window does not remove application history.
 - Browsing and saving in the dashboard do not write CSV reports, mark jobs as
