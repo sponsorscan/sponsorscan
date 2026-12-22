@@ -187,3 +187,19 @@
   plain.addEventListener('change', apply);
   apply();
 })();
+
+// The account menu, which opens over the banner and the buttons under it, is the same
+// glass frosted: it blurs what lies behind it under a tint, with the boxes' lit edge. A
+// bend there would warp those buttons and their labels at the rim, and Chrome's
+// backdrop-filter leaves a band at the edge unbent. The blur is checked in Blink browsers
+// (Chrome, Edge) only: the Firefox and WebKit builds tested draw no blur under the menu
+// while claiming to, which would leave the buttons showing through its labels, so there,
+// and with reduced transparency or forced colors, the menu stays solid.
+(() => {
+  const menu = document.querySelector('#account-menu');
+  if (!menu || !('userAgentData' in navigator) || !CSS.supports('backdrop-filter', 'blur(1px)')) return;
+  const plain = matchMedia('(prefers-reduced-transparency: reduce), (forced-colors: active)');
+  const apply = () => menu.classList.toggle('is-glass', !plain.matches);
+  plain.addEventListener('change', apply);
+  apply();
+})();

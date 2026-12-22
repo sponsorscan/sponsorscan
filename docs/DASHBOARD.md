@@ -112,8 +112,9 @@ The dashboard follows the system setting until you choose, then remembers your
 choice.
 
 On Matches, the three summary boxes are glass over the sky, bent slightly at the
-edge. With "reduce transparency" turned on in your system's accessibility
-settings, or a high-contrast mode, they are plain cards instead.
+edge. In Chrome and Edge, the menu under your name is frosted glass too. With
+"reduce transparency" turned on in your system's accessibility settings, or a
+high-contrast mode, they are plain cards and a solid menu instead.
 
 ## Company logos
 
