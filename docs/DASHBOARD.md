@@ -83,7 +83,10 @@ in this version. Profile fit is a weighted ranking heuristic, not an ATS score.
     employer name the company was matched to.
   - Your application status and notes.
 - After you open a posting and come back to the dashboard, it asks **Did you
-  apply?** Yes marks the role as applied. Not yet leaves it as it was.
+  apply?** Yes marks the role as applied. Not yet leaves it as it was. Open
+  several and it asks about each in turn, up to the 20 most recent. Unanswered
+  ones survive a reload and are forgotten when you close the tab. A posting
+  opened from the right-click menu is not noticed.
 - A built match list is reused for 15 minutes. Fetching jobs or editing your
   profile rebuilds it right away.
 
@@ -227,4 +230,5 @@ its CSV and notification-state behavior.
 
 Run the offline tests with `python -m pytest tests -q` and `python selftest.py`.
 Dashboard handler tests use in-memory request streams and do not open network
-connections or contact job boards.
+connections or contact job boards. The **Did you apply?** tests run the page's
+own code in Node.js and are skipped if it is not installed.
