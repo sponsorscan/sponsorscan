@@ -6,6 +6,7 @@ let token = '';
 let boot = null;
 let report = {matches: [], dropped: [], counts: {}, metadata: {}};
 let applications = [];
+let recordsLoaded = false;
 let selectedJob = null;
 let lastFocus = null;
 let matchLimit = 60;
@@ -1129,7 +1130,7 @@ async function reload(fillForm = false) {
   showTask(boot.task);
   const [freshReport, records] = await Promise.all([api('/api/jobs'), api('/api/applications')]);
   if (seq !== reloadSeq) return;
-  report = freshReport; applications = records.applications;
+  report = freshReport; applications = records.applications; recordsLoaded = true;
   setupGuide = null; // a saved profile can change the file names in the steps
   const warnings = [...boot.warnings, ...(report.metadata.warnings || [])];
   if (data.error) warnings.push(data.error);
@@ -1142,7 +1143,7 @@ async function reload(fillForm = false) {
   }));
   $('#role-filter').value = roles.includes(selectedRole) ? selectedRole : '';
   menus.get($('#role-filter'))?.refresh();
-  renderMatches(); renderApplications(); renderSetupComplete(); showView();
+  renderMatches(); renderApplications(); renderSetupComplete(); showView(); askApplied();
   if (boot.task.running && !pollTimer) pollTimer = setTimeout(pollTask, 2000);
 }
 
@@ -1388,11 +1389,28 @@ $('#filings-toggle').addEventListener('click', () => {
 
 // "Did you apply?" Every posting you open waits here until you answer for it. When
 // you come back to this tab, the dashboard asks about each in turn instead of
-// assuming either way.
+// assuming either way. sessionStorage keeps the list through a reload, in this tab only,
+// and holds nothing once every job is answered.
+const applyKey = 'sponsorscan-pending-applications';
 const applyLimit = 20; // past this, the oldest unanswered posting is forgotten
 const appliedStatuses = ['applied', 'interview', 'offer', 'rejected'];
-let pendingApply = [];
+let pendingApply = storedPending();
 let promptJob = null;
+
+function storedPending() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(applyKey));
+    return Array.isArray(saved) ? saved.filter(item => item?.job?.job_key).slice(-applyLimit) : [];
+  } catch { return []; }
+}
+
+function storePending() {
+  try {
+    if (pendingApply.length) sessionStorage.setItem(applyKey, JSON.stringify(pendingApply));
+    else sessionStorage.removeItem(applyKey);
+  } catch { /* the list lasts until reload */ }
+}
+storePending(); // clears a stored list that could not be read
 
 const isApplied = job => applications.some(item => item.job_key === job.job_key && appliedStatuses.includes(item.status));
 
@@ -1408,14 +1426,17 @@ function rememberApply(job) {
   // Only what the prompt shows: a full match carries its whole ranking and filing history.
   const {job_key, title, company} = job;
   pendingApply = [...pendingApply, {job: {job_key, title, company}, left: false}].slice(-applyLimit);
+  storePending();
 }
 
 function leftDashboard() {
   if (!pendingApply.some(item => !item.left)) return;
   for (const item of pendingApply) item.left = true;
+  storePending();
 }
 
 function askApplied({next = false} = {}) {
+  if (!recordsLoaded) return; // a reload restores the list before it knows what is applied
   if (promptJob && !pendingApply.some(item => item.job.job_key === promptJob.job_key)) {
     promptJob = null; $('#apply-prompt').hidden = true;
   }
@@ -1431,7 +1452,7 @@ function askApplied({next = false} = {}) {
 }
 
 function answered(job) {
-  pendingApply = pendingApply.filter(item => item.job.job_key !== job.job_key);
+  pendingApply = pendingApply.filter(item => item.job.job_key !== job.job_key); storePending();
   askApplied({next: true});
 }
 
