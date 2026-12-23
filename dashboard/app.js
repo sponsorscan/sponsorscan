@@ -1440,7 +1440,8 @@ function askApplied({next = false} = {}) {
   if (promptJob && !pendingApply.some(item => item.job.job_key === promptJob.job_key)) {
     promptJob = null; $('#apply-prompt').hidden = true;
   }
-  if (promptJob) return;
+  // The prompt cannot be used under an open dialog. Closing the dialog asks again.
+  if (promptJob || document.querySelector('dialog[open]')) return;
   promptJob = pendingApply.find(item => item.left)?.job || null;
   if (!promptJob) return;
   paintTile($('#apply-prompt-logo'), promptJob.company);
@@ -1466,7 +1467,7 @@ window.addEventListener('focus', () => askApplied());
 // The second half of a double click would land on the next job's prompt.
 $('#apply-no').addEventListener('click', event => { if (event.detail < 2 && promptJob) answered(promptJob); });
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && !event.repeat && promptJob) answered(promptJob);
+  if (event.key === 'Escape' && !event.repeat && promptJob && !document.querySelector('dialog[open]')) answered(promptJob);
 });
 $('#apply-yes').addEventListener('click', event => {
   if (event.detail > 1 || !promptJob) return;
@@ -1508,7 +1509,7 @@ for (const selector of ['#match-search', '#role-filter', '#match-sort']) $(selec
 for (const selector of ['#application-search', '#status-filter']) $(selector).addEventListener('input', () => { applicationLimit = 60; renderApplications(); });
 $('#close-detail').addEventListener('click', () => $('#job-dialog').close());
 $('#close-manual').addEventListener('click', () => $('#manual-dialog').close());
-for (const selector of ['#job-dialog', '#manual-dialog']) $(selector).addEventListener('close', () => lastFocus?.isConnected && lastFocus.focus());
+for (const selector of ['#job-dialog', '#manual-dialog']) $(selector).addEventListener('close', () => { if (lastFocus?.isConnected) lastFocus.focus(); askApplied(); });
 // A click on the dimmed backdrop closes a dialog, as Escape does. Backdrop clicks reach
 // the dialog itself from outside its box. The press must start outside too, so a text
 // selection dragged out of the dialog does not close it.
