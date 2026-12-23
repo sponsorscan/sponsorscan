@@ -6,6 +6,7 @@ let token = '';
 let boot = null;
 let report = {matches: [], dropped: [], counts: {}, metadata: {}};
 let applications = [];
+let recordsLoaded = false;
 let selectedJob = null;
 let lastFocus = null;
 let matchLimit = 60;
@@ -316,7 +317,7 @@ function postingLink(job) {
   link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer';
   link.title = 'Open posting'; link.setAttribute('aria-label', `Open the posting for ${job.title} in a new tab`);
   link.append(icon('external'));
-  link.addEventListener('click', () => rememberApply(job));
+  onOpen(link, () => rememberApply(job));
   return link;
 }
 
@@ -484,7 +485,7 @@ function renderApplications() {
 
 async function loadApplications() {
   applications = (await api('/api/applications')).applications;
-  renderApplications(); renderMatches();
+  renderApplications(); renderMatches(); askApplied();
 }
 
 function quarterChart(series, quarters) {
@@ -1129,7 +1130,7 @@ async function reload(fillForm = false) {
   showTask(boot.task);
   const [freshReport, records] = await Promise.all([api('/api/jobs'), api('/api/applications')]);
   if (seq !== reloadSeq) return;
-  report = freshReport; applications = records.applications;
+  report = freshReport; applications = records.applications; recordsLoaded = true;
   setupGuide = null; // a saved profile can change the file names in the steps
   const warnings = [...boot.warnings, ...(report.metadata.warnings || [])];
   if (data.error) warnings.push(data.error);
@@ -1142,7 +1143,7 @@ async function reload(fillForm = false) {
   }));
   $('#role-filter').value = roles.includes(selectedRole) ? selectedRole : '';
   menus.get($('#role-filter'))?.refresh();
-  renderMatches(); renderApplications(); renderSetupComplete(); showView();
+  renderMatches(); renderApplications(); renderSetupComplete(); showView(); askApplied();
   if (boot.task.running && !pollTimer) pollTimer = setTimeout(pollTask, 2000);
 }
 
@@ -1386,48 +1387,106 @@ $('#filings-toggle').addEventListener('click', () => {
   renderMatches();
 });
 
-// "Did you apply?" Opening a posting is remembered; when you come back to this
-// tab, the dashboard asks instead of assuming either way.
-let pendingApply = null;
+// "Did you apply?" Every posting you open waits here until you answer for it. When
+// you come back to this tab, the dashboard asks about each in turn instead of
+// assuming either way. sessionStorage keeps the list through a reload, in this tab only,
+// and holds nothing once every job is answered.
+const applyKey = 'sponsorscan-pending-applications';
+const applyLimit = 20; // past this, the oldest unanswered posting is forgotten
+const appliedStatuses = ['applied', 'interview', 'offer', 'rejected'];
+let pendingApply = storedPending();
 let promptJob = null;
 
-function rememberApply(job) {
-  const record = applications.find(item => item.job_key === job.job_key);
-  if (record && ['applied', 'interview', 'offer', 'rejected'].includes(record.status)) return;
-  pendingApply = {job, left: false};
+function storedPending() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(applyKey));
+    return Array.isArray(saved) ? saved.filter(item => item?.job?.job_key).slice(-applyLimit) : [];
+  } catch { return []; }
 }
 
-function askApplied() {
-  if (!pendingApply?.left) return;
-  promptJob = pendingApply.job; pendingApply = null;
+function storePending() {
+  try {
+    if (pendingApply.length) sessionStorage.setItem(applyKey, JSON.stringify(pendingApply));
+    else sessionStorage.removeItem(applyKey);
+  } catch { /* the list lasts until reload */ }
+}
+storePending(); // clears a stored list that could not be read
+
+const isApplied = job => applications.some(item => item.job_key === job.job_key && appliedStatuses.includes(item.status));
+
+// A middle click opens a link too, but arrives as auxclick. So does a right click,
+// which only opens a menu.
+function onOpen(link, action) {
+  link.addEventListener('click', action);
+  link.addEventListener('auxclick', event => { if (event.button === 1) action(); });
+}
+
+function rememberApply(job) {
+  if (isApplied(job) || pendingApply.some(item => item.job.job_key === job.job_key)) return;
+  // Only what the prompt shows: a full match carries its whole ranking and filing history.
+  const {job_key, title, company} = job;
+  pendingApply = [...pendingApply, {job: {job_key, title, company}, left: false}].slice(-applyLimit);
+  storePending();
+}
+
+function leftDashboard() {
+  if (!pendingApply.some(item => !item.left)) return;
+  for (const item of pendingApply) item.left = true;
+  storePending();
+}
+
+function askApplied({next = false} = {}) {
+  if (!recordsLoaded) return; // a reload restores the list before it knows what is applied
+  // A status set anywhere else answers the question.
+  if (pendingApply.some(item => isApplied(item.job))) {
+    pendingApply = pendingApply.filter(item => !isApplied(item.job)); storePending();
+  }
+  if (promptJob && !pendingApply.some(item => item.job.job_key === promptJob.job_key)) {
+    promptJob = null; $('#apply-prompt').hidden = true;
+  }
+  // The prompt cannot be used under an open dialog. Closing the dialog asks again.
+  if (promptJob || document.querySelector('dialog[open]')) return;
+  promptJob = pendingApply.find(item => item.left)?.job || null;
+  if (!promptJob) return;
   paintTile($('#apply-prompt-logo'), promptJob.company);
   $('#apply-prompt-title').textContent = `Did you apply at ${promptJob.company}?`;
   $('#apply-prompt-role').textContent = promptJob.title;
   $('#apply-prompt').hidden = false;
-  $('#apply-yes').focus({preventScroll: true});
+  // Right after an answer, not on Yes: a repeated Enter would answer for this job too.
+  $(next ? '#apply-prompt' : '#apply-yes').focus({preventScroll: true});
+}
+
+function answered(job) {
+  pendingApply = pendingApply.filter(item => item.job.job_key !== job.job_key); storePending();
+  askApplied({next: true});
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (!pendingApply) return;
-  if (document.visibilityState === 'hidden') pendingApply.left = true;
+  if (document.visibilityState === 'hidden') leftDashboard();
   else askApplied();
 });
 // A posting opened in another window can leave this tab visible, so focus counts too.
-window.addEventListener('blur', () => { if (pendingApply) pendingApply.left = true; });
-window.addEventListener('focus', askApplied);
-$('#apply-no').addEventListener('click', () => { $('#apply-prompt').hidden = true; promptJob = null; });
+window.addEventListener('blur', leftDashboard);
+window.addEventListener('focus', () => askApplied());
+// The second half of a double click would land on the next job's prompt.
+$('#apply-no').addEventListener('click', event => { if (event.detail < 2 && promptJob) answered(promptJob); });
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && !$('#apply-prompt').hidden) { $('#apply-prompt').hidden = true; promptJob = null; }
+  if (event.key === 'Escape' && !event.repeat && promptJob && !document.querySelector('dialog[open]')) answered(promptJob);
 });
-$('#apply-yes').addEventListener('click', event => busy(event.currentTarget, async () => {
+$('#apply-yes').addEventListener('click', event => {
+  if (event.detail > 1 || !promptJob) return;
   const job = promptJob;
-  const record = applications.find(item => item.job_key === job.job_key);
-  await api('/api/application', {job_key: job.job_key, status: 'applied', notes: record?.notes || ''});
-  $('#apply-prompt').hidden = true; promptJob = null;
-  await loadApplications();
-  success(`Marked as applied at ${job.company}. You'll find it in Applications.`);
-}));
-$('#open-posting').addEventListener('click', () => {
+  busy(event.currentTarget, async () => {
+    // Another tab may have moved this job on since it was opened. The server then leaves
+    // it alone. Without notes, it keeps the ones it has.
+    const {saved} = await api('/api/application', {job_key: job.job_key, status: 'applied', unless_applied: true});
+    answered(job);
+    await loadApplications();
+    success(saved ? `Marked as applied at ${job.company}. You'll find it in Applications.`
+      : `You already track this job at ${job.company}. Its status was left as it was.`);
+  });
+});
+onOpen($('#open-posting'), () => {
   // The prompt cannot show over an open dialog, and the posting is the next step anyway.
   rememberApply(selectedJob); $('#job-dialog').close();
 });
@@ -1456,7 +1515,7 @@ for (const selector of ['#match-search', '#role-filter', '#match-sort']) $(selec
 for (const selector of ['#application-search', '#status-filter']) $(selector).addEventListener('input', () => { applicationLimit = 60; renderApplications(); });
 $('#close-detail').addEventListener('click', () => $('#job-dialog').close());
 $('#close-manual').addEventListener('click', () => $('#manual-dialog').close());
-for (const selector of ['#job-dialog', '#manual-dialog']) $(selector).addEventListener('close', () => lastFocus?.isConnected && lastFocus.focus());
+for (const selector of ['#job-dialog', '#manual-dialog']) $(selector).addEventListener('close', () => { if (lastFocus?.isConnected) lastFocus.focus(); askApplied(); });
 // A click on the dimmed backdrop closes a dialog, as Escape does. Backdrop clicks reach
 // the dialog itself from outside its box. The press must start outside too, so a text
 // selection dragged out of the dialog does not close it.
