@@ -857,6 +857,36 @@ def test_saving_a_profile_does_not_wait_for_a_report_or_reuse_it(app, profile_in
     assert app.report()["name"] == "New Name"
 
 
+@pytest.mark.parametrize("before,after", [
+    (None, "applied"), ("saved", "applied"), ("archived", "applied"), ("applied", "applied"),
+    ("interview", "interview"), ("offer", "offer"), ("rejected", "rejected")])
+def test_answering_yes_never_moves_an_application_back(app, profile_input, monkeypatch, before, after):
+    app.save_profile(profile_input)
+    monkeypatch.setattr(app, "report", lambda: {"matches": [
+        {"job_key": "k1", "title": "Engineer", "company": "Acme", "url": ""}]})
+    if before:
+        app.save_application({"job_key": "k1", "status": before, "notes": "keep"})
+    row = app.store.get(app.owner, "k1")
+    status, _, body = request(app, "/api/application",
+                              {"job_key": "k1", "status": "applied", "unless_applied": True})
+    assert status == 200
+    saved = before in (None, "saved", "archived")
+    assert json.loads(body)["saved"] is saved
+    now = app.store.get(app.owner, "k1")
+    assert now["status"] == after and now["notes"] == ("keep" if before else "")
+    if not saved:
+        assert now == row  # not even its dates change
+
+
+def test_choosing_a_status_can_still_move_an_application_back(app, profile_input, monkeypatch):
+    app.save_profile(profile_input)
+    monkeypatch.setattr(app, "report", lambda: {"matches": [
+        {"job_key": "k1", "title": "Engineer", "company": "Acme", "url": ""}]})
+    app.save_application({"job_key": "k1", "status": "interview"})
+    app.save_application({"job_key": "k1", "status": "applied"})
+    assert app.store.get(app.owner, "k1")["status"] == "applied"
+
+
 def test_reverting_application_to_saved_clears_applied_at(tmp_path):
     store = ApplicationStore(tmp_path / "apps.sqlite3")
     job = {"job_key": "k1", "title": "SWE", "company": "Acme", "url": "https://example.com/1"}

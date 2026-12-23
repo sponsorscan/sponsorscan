@@ -42,6 +42,7 @@ from profile_loader import (DEFAULT_PROFILE, VALID_WORK_AUTHORIZATION, ProfileEr
 ROOT = Path(__file__).resolve().parent
 ASSETS = ROOT / "dashboard"
 STATUSES = ("saved", "applied", "interview", "offer", "rejected", "archived")
+APPLIED_STATUSES = ("applied", "interview", "offer", "rejected")
 MAX_BODY = 64 * 1024
 FETCH_TIMEOUT = 1800    # seconds for every board but Workday's; they take about 10 minutes
 HISTORY_TIMEOUT = 1800
@@ -115,9 +116,10 @@ class ApplicationStore:
                                "ORDER BY updated_at DESC", (owner,)).fetchall()
         return [self._row_to_dict(row) for row in rows]
 
-    def save(self, owner, job, status, notes, existing=False):
+    def save(self, owner, job, status, notes, existing=False, unless_applied=False):
         """Add or update an application. With `existing`, only update: one removed
-        since the caller read it stays removed."""
+        since the caller read it stays removed. With `unless_applied`, leave one that
+        is already applied or further along as it is. Returns whether it was saved."""
         if status not in STATUSES:
             raise ValueError("Choose a valid application status.")
         if not isinstance(notes, str) or len(notes) > 10000:
@@ -131,8 +133,11 @@ class ApplicationStore:
                               (owner, clean_job["job_key"])).fetchone()
             if existing and old is None:
                 raise ValueError("This application was already removed.")
+            # Checked under the write lock, so a status set in another tab always counts.
+            if unless_applied and old and old["status"] in APPLIED_STATUSES:
+                return False
             applied = old["applied_at"] if old else None
-            if status in ("applied", "interview", "offer", "rejected"):
+            if status in APPLIED_STATUSES:
                 if not applied:
                     applied = stamp
             elif status == "saved":
@@ -146,6 +151,7 @@ class ApplicationStore:
                 updated_at=excluded.updated_at, applied_at=excluded.applied_at""",
                         (owner, clean_job["job_key"], snapshot, status, notes, created, stamp,
                          applied))
+        return True
 
     def delete(self, owner, job_key):
         with self.connect(immediate=True) as con:
@@ -832,9 +838,11 @@ class Dashboard:
             job = next((row for row in self.report()["matches"] if row["job_key"] == key), None)
             if job is None:
                 raise ValueError("This job is no longer in the feed. Refresh or add it manually.")
-        self.store.save(self.owner, job, data.get("status", (old or {}).get("status", "saved")),
-                        data.get("notes", (old or {}).get("notes", "")), existing=bool(old))
-        return {"ok": True}
+        saved = self.store.save(
+            self.owner, job, data.get("status", (old or {}).get("status", "saved")),
+            data.get("notes", (old or {}).get("notes", "")), existing=bool(old),
+            unless_applied=data.get("unless_applied") is True)
+        return {"ok": True, "saved": saved}
 
     def start_task(self, action):
         tasks = {"fetch": self._fetch, "history": self._load_history}

@@ -485,7 +485,7 @@ function renderApplications() {
 
 async function loadApplications() {
   applications = (await api('/api/applications')).applications;
-  renderApplications(); renderMatches();
+  renderApplications(); renderMatches(); askApplied();
 }
 
 function quarterChart(series, quarters) {
@@ -1437,6 +1437,10 @@ function leftDashboard() {
 
 function askApplied({next = false} = {}) {
   if (!recordsLoaded) return; // a reload restores the list before it knows what is applied
+  // A status set anywhere else answers the question.
+  if (pendingApply.some(item => isApplied(item.job))) {
+    pendingApply = pendingApply.filter(item => !isApplied(item.job)); storePending();
+  }
   if (promptJob && !pendingApply.some(item => item.job.job_key === promptJob.job_key)) {
     promptJob = null; $('#apply-prompt').hidden = true;
   }
@@ -1474,10 +1478,13 @@ $('#apply-yes').addEventListener('click', event => {
   const job = promptJob;
   const record = applications.find(item => item.job_key === job.job_key);
   busy(event.currentTarget, async () => {
-    await api('/api/application', {job_key: job.job_key, status: 'applied', notes: record?.notes || ''});
+    // Another tab may have moved this job on since it was opened. The server then leaves
+    // it alone.
+    const {saved} = await api('/api/application', {job_key: job.job_key, status: 'applied', notes: record?.notes || '', unless_applied: true});
     answered(job);
     await loadApplications();
-    success(`Marked as applied at ${job.company}. You'll find it in Applications.`);
+    success(saved ? `Marked as applied at ${job.company}. You'll find it in Applications.`
+      : `You already track this job at ${job.company}. Its status was left as it was.`);
   });
 });
 onOpen($('#open-posting'), () => {
