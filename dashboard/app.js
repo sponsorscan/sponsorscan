@@ -1476,11 +1476,10 @@ document.addEventListener('keydown', event => {
 $('#apply-yes').addEventListener('click', event => {
   if (event.detail > 1 || !promptJob) return;
   const job = promptJob;
-  const record = applications.find(item => item.job_key === job.job_key);
   busy(event.currentTarget, async () => {
     // Another tab may have moved this job on since it was opened. The server then leaves
-    // it alone.
-    const {saved} = await api('/api/application', {job_key: job.job_key, status: 'applied', notes: record?.notes || '', unless_applied: true});
+    // it alone. Without notes, it keeps the ones it has.
+    const {saved} = await api('/api/application', {job_key: job.job_key, status: 'applied', unless_applied: true});
     answered(job);
     await loadApplications();
     success(saved ? `Marked as applied at ${job.company}. You'll find it in Applications.`
