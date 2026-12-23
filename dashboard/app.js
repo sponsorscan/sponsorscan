@@ -316,7 +316,7 @@ function postingLink(job) {
   link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer';
   link.title = 'Open posting'; link.setAttribute('aria-label', `Open the posting for ${job.title} in a new tab`);
   link.append(icon('external'));
-  link.addEventListener('click', () => rememberApply(job));
+  onOpen(link, () => rememberApply(job));
   return link;
 }
 
@@ -1391,6 +1391,13 @@ $('#filings-toggle').addEventListener('click', () => {
 let pendingApply = null;
 let promptJob = null;
 
+// A middle click opens a link too, but arrives as auxclick. So does a right click,
+// which only opens a menu.
+function onOpen(link, action) {
+  link.addEventListener('click', action);
+  link.addEventListener('auxclick', event => { if (event.button === 1) action(); });
+}
+
 function rememberApply(job) {
   const record = applications.find(item => item.job_key === job.job_key);
   if (record && ['applied', 'interview', 'offer', 'rejected'].includes(record.status)) return;
@@ -1427,7 +1434,7 @@ $('#apply-yes').addEventListener('click', event => busy(event.currentTarget, asy
   await loadApplications();
   success(`Marked as applied at ${job.company}. You'll find it in Applications.`);
 }));
-$('#open-posting').addEventListener('click', () => {
+onOpen($('#open-posting'), () => {
   // The prompt cannot show over an open dialog, and the posting is the next step anyway.
   rememberApply(selectedJob); $('#job-dialog').close();
 });
