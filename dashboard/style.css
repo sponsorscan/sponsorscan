@@ -580,6 +580,9 @@ form label.role-choice { display: flex; align-items: center; gap: 9px; padding: 
 .apply-prompt-title { margin: 0 0 2px; font-size: 15px; font-weight: 650; color: var(--ink); }
 .apply-prompt-text .muted { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .apply-prompt-actions { display: flex; gap: 8px; flex-shrink: 0; }
+/* The next job's prompt opens while the last one's confirmation is still up. */
+body:has(#apply-prompt:not([hidden])) .toast { bottom: 120px; }
+@media (max-width: 650px) { body:has(#apply-prompt:not([hidden])) .toast { top: 16px; bottom: auto; } }
 .theme-switch button { padding: 0; min-width: 0; }
 /* Switch: H-1B column on or off. */
 .switch { display: inline-flex; align-items: center; gap: 9px; min-height: 38px; padding: 0 13px 0 10px; border: 0; border-radius: var(--radius-sm); font-size: 13px; font-weight: 500; white-space: nowrap; color: var(--text); background: var(--surface); box-shadow: var(--shadow-1); }
